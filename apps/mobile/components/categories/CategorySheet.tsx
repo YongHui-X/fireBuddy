@@ -3,8 +3,9 @@ import { Check, Trash2 } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { radii, spacing, tint } from '@/constants/tokens';
+import { glyphColor, radii, spacing, tint } from '@/constants/tokens';
 import { getIconById } from '@/lib/category-icons';
+import { usePrivacy } from '@/lib/privacy';
 import { useTheme } from '@/lib/theme';
 import { useResetWhen } from '@/hooks/use-reset-when';
 
@@ -19,6 +20,8 @@ export interface CategorySheetProps {
   mode: 'add' | 'edit';
   categoryType: TransactionType;
   initial?: Category | null;
+  /** A name to start a new category with, such as one from an imported file. */
+  initialName?: string;
   onClose: () => void;
   onSave: (input: CreateCategoryInput) => void;
   onDelete?: () => void;
@@ -28,13 +31,13 @@ const iconChoices = categoryIconOptions.filter((option) => option.id !== 'shapes
 
 /**
  * Create or edit a custom category: name, type, icon, colour and (for expenses) a monthly budget.
- * System categories keep their name, type, icon and colour, but their budget can still be set,
- * since a new install has only system categories.
+ * Built-in categories can be renamed and budgeted but keep their type, icon and colour.
  */
-export function CategorySheet({ open, mode, categoryType, initial, onClose, onSave, onDelete }: CategorySheetProps) {
-  const { theme } = useTheme();
-  const readOnly = Boolean(initial?.isDefault);
-  const budgetOnly = readOnly && initial?.categoryType === 'expense';
+export function CategorySheet({ open, mode, categoryType, initial, initialName, onClose, onSave, onDelete }: CategorySheetProps) {
+  const { theme, scheme } = useTheme();
+  const { currency } = usePrivacy();
+  // Built-in categories can be renamed (owner, 5 Dec 2026) and budgeted; type, icon and colour stay.
+  const builtIn = Boolean(initial?.isDefault);
   const [name, setName] = useState('');
   const [type, setType] = useState<TransactionType>(categoryType);
   const [icon, setIcon] = useState<string>('others');
@@ -43,7 +46,7 @@ export function CategorySheet({ open, mode, categoryType, initial, onClose, onSa
   const [error, setError] = useState<string | null>(null);
 
   useResetWhen(open, () => {
-    setName(initial?.name ?? '');
+    setName(initial?.name ?? initialName ?? '');
     setType(initial?.categoryType ?? categoryType);
     setIcon(initial?.icon ?? (categoryType === 'income' ? 'income' : 'others'));
     setColor(initial?.color ?? categoryColors[0]);
@@ -70,12 +73,10 @@ export function CategorySheet({ open, mode, categoryType, initial, onClose, onSa
     <BottomSheet
       open={open}
       onClose={onClose}
-      title={readOnly ? initial?.name ?? 'Category' : mode === 'add' ? 'Add category' : 'Edit category'}
-      description={budgetOnly ? 'Built-in categories keep their name and icon, but you can set a monthly budget.' : readOnly ? 'Built-in categories cannot be edited.' : undefined}
-      footer={budgetOnly ? (
-        <Button label="Save budget" variant="primary" block onPress={save} />
-      ) : readOnly ? (
-        <Button label="Close" variant="secondary" block onPress={onClose} />
+      title={mode === 'add' ? 'Add category' : 'Edit category'}
+      description={builtIn ? 'Built-in categories keep their type, icon and colour.' : undefined}
+      footer={builtIn ? (
+        <Button label="Save changes" variant="primary" block onPress={save} />
       ) : (
         <View style={styles.footer}>
           <Button label={mode === 'add' ? 'Save category' : 'Save changes'} variant="primary" block onPress={save} />
@@ -84,13 +85,15 @@ export function CategorySheet({ open, mode, categoryType, initial, onClose, onSa
       )}
     >
       <View style={styles.body}>
-        <TextField label="Name" value={name} onChangeText={(text) => { setName(text); setError(null); }} placeholder="e.g. Coffee" editable={!readOnly} error={error} autoCapitalize="sentences" />
+        <TextField label="Name" value={name} onChangeText={(text) => { setName(text); setError(null); }} placeholder="e.g. Coffee" error={error} autoCapitalize="sentences" />
+        {/* Type, icon and colour are fixed on built-in categories, so only their name and budget show. */}
+        {builtIn ? null : (<>
         <View style={styles.field}>
           <AppText variant="label">Type</AppText>
           <SegmentedControl<TransactionType>
             options={[{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }]}
             value={type}
-            onChange={readOnly ? () => undefined : setType}
+            onChange={builtIn ? () => undefined : setType}
           />
         </View>
         <View style={styles.field}>
@@ -105,11 +108,11 @@ export function CategorySheet({ open, mode, categoryType, initial, onClose, onSa
                   accessibilityRole="radio"
                   accessibilityLabel={option.label}
                   accessibilityState={{ selected }}
-                  disabled={readOnly}
+                  disabled={builtIn}
                   onPress={() => setIcon(option.id)}
                   style={[styles.iconTile, { backgroundColor: selected ? tint(color, 0.18) : theme.surface2, borderColor: selected ? color : 'transparent' }]}
                 >
-                  <Icon size={20} color={selected ? color : theme.ink2} strokeWidth={1.9} />
+                  <Icon size={20} color={selected ? glyphColor(color, scheme) : theme.ink2} strokeWidth={1.9} />
                 </Pressable>
               );
             })}
@@ -126,7 +129,7 @@ export function CategorySheet({ open, mode, categoryType, initial, onClose, onSa
                   accessibilityRole="radio"
                   accessibilityLabel={`Colour ${swatch}`}
                   accessibilityState={{ selected }}
-                  disabled={readOnly}
+                  disabled={builtIn}
                   onPress={() => setColor(swatch)}
                   style={[styles.swatch, { backgroundColor: swatch, borderColor: selected ? theme.ink : 'transparent' }]}
                 >
@@ -136,9 +139,10 @@ export function CategorySheet({ open, mode, categoryType, initial, onClose, onSa
             })}
           </View>
         </View>
+        </>)}
         {type === 'expense' ? (
           <TextField
-            label="Monthly budget"
+            label={`Monthly budget (${currency})`}
             optional
             value={budget}
             onChangeText={(text) => setBudget(sanitizeAmountInput(text))}

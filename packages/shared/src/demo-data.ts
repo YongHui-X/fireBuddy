@@ -66,18 +66,34 @@ export const demoCategories: readonly Category[] = [
 
 /** The phone's built-in Insurance category (PRD 6.6.1, 26). The frozen web keeps its own list. */
 export const INSURANCE_CATEGORY_ID = '00000000-0000-4000-8000-000000000014';
-export const insuranceCategory: Category = demoCategory(INSURANCE_CATEGORY_ID, 'Insurance', '#4F6DB8', 'insurance', 0, 'expense');
+export const insuranceCategory: Category = demoCategory(INSURANCE_CATEGORY_ID, 'Insurance', CATEGORY_CHART_PALETTE[7], 'insurance', 0, 'expense');
+
+/** The phone's built-in Subscriptions category (owner, 7 Nov 2026), so imports from other apps have somewhere to land. */
+export const SUBSCRIPTIONS_CATEGORY_ID = '00000000-0000-4000-8000-000000000015';
+export const subscriptionsCategory: Category = demoCategory(SUBSCRIPTIONS_CATEGORY_ID, 'Subscriptions', '#6b4fd8', 'subscriptions', 0, 'expense');
+
+/** The phone's built-in Govt money income category (owner, 5 Dec 2026): GST Vouchers, CDC, payouts. */
+export const GOVT_MONEY_CATEGORY_ID = '00000000-0000-4000-8000-000000000016';
+export const govtMoneyCategory: Category = demoCategory(GOVT_MONEY_CATEGORY_ID, 'Govt money', '#4C9BE8', 'banking', 0, 'income');
 
 /**
- * Adds the built-in Insurance category once, before Others, unless the list already has it or a
- * category of the person's own called Insurance. Returns the same array when nothing changes.
+ * Adds a built-in expense category once, before Others, unless the list already has it or an
+ * expense category of the person's own with the same name. Returns the same array when nothing changes.
  */
-export function withInsuranceCategory<T extends Pick<Category, 'id' | 'name' | 'categoryType'>>(categories: readonly T[], insurance: T): readonly T[] {
-  const taken = categories.some((category) => category.id === INSURANCE_CATEGORY_ID || (category.categoryType === 'expense' && category.name.trim().toLowerCase() === 'insurance'));
+export function withBuiltInCategory<T extends Pick<Category, 'id' | 'name' | 'categoryType'>>(categories: readonly T[], builtIn: T): readonly T[] {
+  const name = builtIn.name.trim().toLowerCase();
+  const taken = categories.some((category) => category.id === builtIn.id || (category.categoryType === builtIn.categoryType && category.name.trim().toLowerCase() === name));
   if (taken) return categories;
-  const others = categories.findIndex((category) => category.id === demoCategoryIds.others);
+  // Expense built-ins go before Others, income ones before Other income.
+  const anchor = builtIn.categoryType === 'income' ? demoCategoryIds.otherIncome : demoCategoryIds.others;
+  const others = categories.findIndex((category) => category.id === anchor);
   const at = others < 0 ? categories.length : others;
-  return [...categories.slice(0, at), insurance, ...categories.slice(at)];
+  return [...categories.slice(0, at), builtIn, ...categories.slice(at)];
+}
+
+/** Adds the built-in Insurance category once (see withBuiltInCategory). */
+export function withInsuranceCategory<T extends Pick<Category, 'id' | 'name' | 'categoryType'>>(categories: readonly T[], insurance: T): readonly T[] {
+  return withBuiltInCategory(categories, insurance);
 }
 
 /**
@@ -202,7 +218,7 @@ export function createDemoWealth(todayKey = getDeviceDateKey()): DemoWealth {
   })));
   const contributions: WealthContribution[] = [{
     id: '00000000-0000-4000-8000-00000000f301', userId: demoUserId,
-    wealthPositionId: demoWealthIds.brokerage, contributionDate: monthsAgo(todayKey, 0, 5),
+    wealthPositionId: demoWealthIds.brokerage, contributionDate: seedDate(todayKey, 0, 5), // never after today (owner, 1 Dec 2026)
     amount: '2000.00', note: 'Monthly investment', createdAt: demoTimestamp, updatedAt: demoTimestamp,
   }];
   return { positions, snapshots, contributions };
@@ -492,4 +508,19 @@ export function createDemoTransactions(todayKey = getDeviceDateKey()): Transacti
     updatedAt: demoTimestamp,
     tagIds: [],
   }));
+}
+
+let shippedCategoryNames: Set<string> | undefined;
+
+/**
+ * True when a category's name is the person's own words: a category they added, or a built-in
+ * they renamed (owner, 5 Dec 2026). DouDou masks these names before anything leaves the phone.
+ */
+export function isOwnCategoryName(category: Pick<Category, 'name' | 'isDefault'>): boolean {
+  if (!category.isDefault) return true;
+  shippedCategoryNames ??= new Set([
+    ...[...demoCategories, insuranceCategory, subscriptionsCategory, govtMoneyCategory].map((item) => item.name),
+    ...Object.values(SHORT_DEFAULT_CATEGORY_NAMES).map((item) => item.to),
+  ].map((name) => name.trim().toLowerCase()));
+  return !shippedCategoryNames.has(category.name.trim().toLowerCase());
 }

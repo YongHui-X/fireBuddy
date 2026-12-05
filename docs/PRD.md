@@ -53,11 +53,53 @@ Decided 3 October 2026: **the phone collects nothing unless the user turns DouDo
 | Leaves the phone | Nothing | The scrubbed question and recent history, plus masked figures only for the parts of the summary the question needs |
 | Server keeps | Nothing | A random id, the level `personalised`, and the consent time |
 
-4. **Relevant data only when needed, otherwise none.** The phone picks, per question, which snapshot sections the question needs: spending, cash flow, net worth, emergency fund, or FIRE. It sends only those, masked as tokens with a rough range. A general question sends no figures. If the phone cannot tell, it sends none. A section with no records behind it (no expenses, no wealth positions, no FIRE plan, or no budgets for a budget question) is never sent: when nothing is left, DouDou replies on the phone, with no network call, that the user has no recorded transactions (or wealth, plan, budgets) yet and where to add them; when some sections remain, the answer ends with the same note for the missing ones.
+4. **Relevant data only when needed, otherwise none.** The phone picks, per question, which snapshot sections the question needs: spending, cash flow, net worth, emergency fund, or FIRE. It sends only those, masked as tokens with a rough range. A general question sends no figures. If the phone cannot tell, it sends none. A section with no records behind it (no expenses, no wealth positions, no FIRE plan, or no budgets for a budget question) is never sent: when nothing is left, DouDou replies on the phone, with no network call, that the user has no recorded transactions (or wealth, plan, budgets) yet and where to add them; when some sections remain, the answer ends with the same note for the missing ones. For an emergency fund question when no asset is marked as the emergency fund (owner's test, 15 Nov 2026), the phone sends the three and six month targets with a yes or no flag `emergencyFundMarked` set to no and no runway figure, DouDou gives the guideline and the targets, and the answer ends with a note on how to mark one in Wealth.
 5. **No pass unless DouDou is turned on.** A user who never turns DouDou on never gets an anonymous session. Only a user who turned it on and later turns it off has one to remove: the phone stops AI at once, then deletes the anonymous user through `DELETE /account`.
 6. **Why the anonymous session exists:** so the backend can rate limit each phone and check consent. It is a signed Supabase JWT, kept in the Keychain or Keystore, refreshed hourly, and sent over HTTPS in production.
 
 The user facing consent text and full data flow live in `docs/PRIVACY.md`.
+
+### 2.4 Mobile data safety and device security (review of 14 November 2026)
+
+Status: rules 1 to 4 are **Current** in code since 14 November 2026 but not yet in a store build or checked on a phone; the rest is **Next**. Proposed after a code review of the phone app. The review read the code only, so items marked "confirm on a phone" are not yet proven.
+
+Because records live only on the phone (section 2.3), losing them on the phone loses them for good. These rules protect them.
+
+**Data safety (build first)**
+
+1. **A failed read never overwrites saved records.** Today, if the launch read fails, the app loads an empty dataset and then saves it over the real one. The rule: when the read fails, show a retry state and write nothing. One damaged slice (for example tags) must not stop the other slices from loading.
+2. **The ledger is stored by month, not as one row.** Today every transaction sits in one storage row. Android cannot read back a single row larger than about 2 MB (roughly 5,000 transactions) and caps the whole store at 6 MB by default. The ledger moves to one row per month plus an index. The old single row is migrated on first launch and kept until the new rows are written. The Android store cap is raised. Confirm on a phone: import 6,000 rows, force stop, relaunch.
+3. **Each edit saves only the month it touched.** This follows from rule 2 and keeps saving fast as the ledger grows.
+4. **Restore checks every record before saving.** Today a backup only needs the right top level shape. A damaged or hand edited file is rejected with a plain message and nothing on the phone changes.
+
+**Device security**
+
+5. **Optional app lock.** A Profile switch, off by default, asks for Face ID, fingerprint or the phone passcode when the app opens or returns from the background. No new data is collected and nothing leaves the phone.
+6. **Hidden in the app switcher.** While the app is in the background its preview shows a plain cover, not figures. This applies whether or not the lock is on.
+7. **Stronger backup files.** New backups use a higher key stretching cost. Files made earlier still restore, because each file carries its own settings. Settings read from a file are checked against safe limits, so a crafted file cannot freeze the app.
+8. **Phone backups by Google or Apple stay on; the wording changes (owner, 14 November 2026).** Android lets the phone's own backup copy the app's storage, and iPhone backups do the same, so a new phone can bring the records back. FireBuddy never uploads records and holds no copy. The privacy policy and Profile are reworded to say so plainly: FireBuddy holds no copy, but your phone's own backup may. `android.allowBackup` is left at its default. The rewording ships with the device security step, because changing the policy shows the "updated terms" notice to existing installs.
+
+**Keeping a copy**
+
+9. **Backup reminder.** Profile shows when the last backup file was made. The app prompts for a backup after 30 days or 100 new entries without one, at most once per week, and never during the first run.
+
+**Small fixes in the same release**
+
+10. **Undo after deleting a transaction.** The delete confirm dialog is replaced by an Undo toast.
+11. **Portrait only.** The layouts are designed for portrait, so rotation is locked.
+
+**Before the first iPhone submission**
+
+12. Check Apple's export compliance questions. The app declares that it uses no non exempt encryption, but backups use the app's own encryption code, which may need a different answer.
+13. Run the first build checklist: date pickers, keyboard on forms, status bar colour on navy screens, sharing a backup and a CSV, and the reminder permission prompt.
+14. Check the largest system text size on Home and Transactions, and cap text scaling on the large figures if they break.
+
+**Parked, with reasons** (future plans)
+
+- **Splitting the record store so screens re-render less.** Balances are recomputed on every transaction change for every screen. Not measured yet; measure with 5,000 entries after rule 2 ships before changing anything.
+- **Loading fonts once.** Fonts are bundled natively and also loaded at runtime. A small saving in app size and launch time, not worth a release by itself.
+- **Amounts in screen reader labels for transaction rows.** Worth doing with a wider accessibility pass rather than alone.
+- **Crash reporting.** The privacy policy promises none. Play Console and App Store Connect remain the only crash signals; check them weekly.
 
 ### 2.2 DouDou
 
@@ -98,7 +140,7 @@ The dashboard must answer four questions in this order:
 The Expo app in `apps/mobile` has these **Current** capabilities, all running on records kept on the phone:
 
 1. A four tab shell (Home, Transactions, Categories, Profile) with a centred lime Add tile, safe area aware on Android and iOS.
-2. Home with the net worth hero, Money Pulse, category budgets, spending donut, and recent transactions, plus an app wide control that hides every amount.
+2. Home with the net worth hero, Money Pulse (expected income before payday, View more to Insights), category budgets, spending donut, and recent transactions, plus an app wide control that hides every amount.
 3. Transactions with a period stepper, search, filters, a day grouped ledger, details, edit, duplicate, delete, tags, and CSV export through the system share sheet.
 4. Categories with breakdown and add and edit, and the Add and Edit transaction sheet.
 5. Secondary screens for Wealth, FIRE Planner and plan editing, Insights, Accounts, Plan (essential spending), the AI chat, and a Goals placeholder.
@@ -117,7 +159,7 @@ The frozen web app implements these capabilities. They set the feature bar the m
 4. CRUD for typed income and expense transactions. Stored amounts are positive and `transaction_type` defines their meaning.
 5. Read only system categories and CRUD for user owned custom categories.
 6. Typed expense and income categories. Current `monthly_budget` applies to expenses, while income categories require zero.
-7. Expense only Insights with Day, Week, Month, and Year ranges, charts, category share, and CSV export.
+7. Expense only Insights with Day, Week, Month, and Year ranges, charts, category share, and CSV export. Import transactions from CSV or Excel files or a Money Manager backup (.mmbak), read on the phone (8.2). When a month is in view (the Month range or a picked month) or the Year range (1 January to today), Insights also shows a Money Pulse for that period, as on Home: income, where it went (expenses and savings) and one line, "You saved X% of your income this month" (or "in October 2026", or "this year"), followed by "great job!" above 50%, "keep it up!" from 15% to 50% and "you can do better!" below 15%; the praise is left out while amounts are hidden (owner, 7 Nov 2026). A "Spending by account" card lists the expenses paid from each account in the range (credit cards, banks, cash and e-wallets), most used first, with its share, type and number of expenses, so a month reads "Citi card S$400, DBS S$200" (owner, 25 Nov 2026; built). Archived accounts appear when they were used in the range.
 8. Optional expense category suggestions that require explicit user action and review before saving.
 9. DouDou with an empty opening transcript, starter topics, streamed answers, per answer citations, and searchable local topic history in a responsive right rail or drawer.
 10. Real data Home dashboard with net worth, savings rate, emergency fund runway, explainable FIRE progress, monthly spending, Monthly Money Pulse, one deterministic next action, and transparent recent transaction indicators.
@@ -186,6 +228,8 @@ The dashboard order is:
 
 The monthly spending solid pie follows the supplied mobile chart reference and shows the four largest expense categories, combining the remainder into an `Others` segment. Every visible segment, including `Others`, must retain its complete category name and percentage connected to that exact segment by one straight radial leader line in the matching slice colour. The label and line endpoint follow the slice midpoint rather than a separately adjusted lane, keeping the connector geometrically straight. A visible gap separates each line endpoint from its text. Category names must never be cropped or shortened with an ellipsis. Narrow layouts wrap long names at a word boundary, and labels must remain inside the card without overlapping at desktop, tablet, and mobile widths. The total expense amount sits above the pie so the chart remains visually clear. Hovering or selecting a slice moves it, its straight connector, and its label slightly outward as one unit while exposing its exact SGD value. The movement must respect the user's reduced motion preference. View More opens the complete detailed Insights breakdown. The detailed view must repeat the same pie and include a matching row for every visible segment with its percentage, category name, colour, and actual SGD spending amount.
 
+**Category colours (31 Oct 2026).** Each built-in expense category has its own clearly different colour from `CATEGORY_CHART_PALETTE` in `packages/shared/src/category-palette.ts`: Food orange, Transport blue, Shopping coral red, Bills purple, Health sunny yellow, Entertainment aqua, Travel green, Insurance pink, Subscriptions violet (added 7 Nov 2026), Others slate. No two share a colour family. Colours are lively or pastel, never brown or dull (owner, 31 Oct 2026). Every pair is clearly different in normal and colour-blind vision; because the colours are light, charts always keep the category name beside the colour, and icon glyphs are drawn 30% darker on light cards (`glyphColor`). Built-in categories still wearing an earlier default colour move to the new one on launch; colours people picked are kept.
+
 Home must not contain a large Goals or DouDou panel because both have dedicated pages. Compact contextual links are acceptable when they support a result or empty state.
 
 When real data is unavailable, cards show setup prompts and direct actions such as Add a wealth position, Categorise transactions, or Set FIRE assumptions. They never substitute mockup figures.
@@ -234,6 +278,7 @@ The **Current** implementation stores wealth positions separately from existing 
 4. **Linking (on by default since 9 Oct 2026).** The add and edit form for a cash asset has "Updates from", which starts on the user's default account when no other balance follows it. The other choices are any account not already followed, or "Separate money (not in an account)" for savings the user does not log transactions for, such as a fixed deposit; separate money is counted on its own. A balance includes transactions dated before it and those on its own date saved before it; anything saved later counts. One account links to at most one position.
 5. **Unlinking, deleting or archiving.** Unlinking saves the current computed value as a snapshot dated today, so the balance does not jump, and the position goes back to manual. Deleting a linked account (whose transactions move to another account) unlinks it first in the same way. Archiving a position unlinks it.
 5a. **Accounts count by themselves (owner, 8 Oct 2026).** Every account with transactions counts toward net worth even if the user never opens Wealth: logging +S$1,000 into Cash makes net worth S$1,000. Until a Wealth balance follows the account, its balance is all income minus all expenses on it, from S$0. It shows in Wealth's assets as the account's name with "Updates from [account]"; below zero it reads with a minus sign ("−S$50"), as does a negative net worth. Tapping it opens the edit form without storing anything; only Save turns it into a normal linked cash balance (its current value becomes today's starting balance). An automatic balance has no Archive: an account's money always counts, and deleting the account is how to remove it. The "Updates from" picker in Wealth can also create a new account ("New account…"), and adding or renaming an account warns when one with the same name already exists. Unlinking or archiving the balance that follows an account restarts the account's automatic balance from S$0 at that moment (`balanceFrom` on the account, owner 9 Oct 2026): the past money stays with the unlinked or archived balance, so nothing counts twice, and anything logged afterwards shows up. Accounts always count by themselves: the earlier rule that switched automatic balances off while any hand-entered cash existed was dropped on 9 Oct 2026, because it silently stopped new accounts from counting. The development demo shows accounts the way a real user sees them (owner, 13 Oct 2026): its savings are two Account assets in Wealth, **DBS Savings** (the emergency fund) and **OCBC 360**, each following its account, instead of one hand-entered "Cash reserve". Each has a balance entered on the 1st of every month for the last six months, as if the user updated it monthly after paying the card bill and investing, and the month's transactions on the account move it from there (the salary lands in DBS Savings). The starting balances (S$8,000 and S$6,000) keep the demo's cash near S$18,000 after this month's transactions. DBS Altitude (a card), GrabPay and Cash keep `trackBalance: false`: cards stay manual (item 6), and the wallets hold only spending, so they would show below zero. Phones holding the older demo see the change after Profile, Load demo data.
+5a-1. **Estimates are labelled (owner, 15 Nov 2026).** Between 28 October and 15 November 2026 an account needed an entered balance before it counted, so updating to build 12 made totals that came from transactions read as S$0. Rule 5a applies again, with a label: the row says "Estimated from transactions", Home and Wealth say "Estimated net worth", and the net worth tooltip explains it. Entering a balance, or changing a setting such as Emergency fund on the row, saves the value as a normal linked balance and removes the label. An account with no transactions, and a credit card without an entered balance, still says "Balance needed" and makes the total "Partial net worth". Implementation: the mobile store adds `accountBalances` values to `balanceSnapshots`; nothing is stored.
 5b. **"Account" type in Wealth (owner, 10 Oct 2026).** On the phone, the cash asset type is shown as **Account**, and an Account is always tied to one FireBuddy account by name, in both directions. Adding one asks for a name and a current balance; as the name is typed, matching accounts are suggested, and a name that matches an existing account exactly (ignoring capitals and extra spaces) links to it, while a new name creates the account, which then appears in Accounts and when adding transactions. An account already followed by a Wealth balance cannot be added twice; the form says so. The row shows the account's live name, so renaming the account anywhere renames the row, and renaming the row in Wealth renames the account (with the same duplicate-name check). Accounts added elsewhere keep appearing in Wealth by themselves once they have a transaction. Separate money with no account, such as a fixed deposit, uses the "Other" type. Existing unlinked cash balances keep working and show as cash.
 6. **Scope for the first release.** Only cash assets link. Investments, CPF, SRS, property and every debt stay manual. Credit cards stay manual for now: FireBuddy has no transfer type, so paying a card bill from a bank account would count as spending twice. Card linking waits for transfers.
 7. **Everywhere uses the same value.** Net worth, the monthly net worth change, the emergency runway, FI progress, the FIRE Planner, Insights and DouDou's masked net worth section all read the linked value through one shared helper in `packages/shared`, so the screens always agree.
@@ -244,7 +289,37 @@ The **Current** implementation stores wealth positions separately from existing 
    - There are no other new buttons or messages.
 9. **Implementation.** `withLinkedBalances` in `packages/shared/src/wealth.ts` adds a computed value on each transaction date. The mobile store exposes these as `balanceSnapshots`, which every balance calculation reads, while editing and history read the entered `snapshots`. Unlinking, archiving or deleting the account saves the current value as an entered balance dated today.
 10. **Data and backups.** `WealthPosition` gains an optional `linkedAccountId` (null by default; mobile only, never sent anywhere). Older backups without it restore as unlinked. Wealth contributions are unchanged and never count as linked-account transactions.
-11. **Not in this change.** No automatic linking, no transfers, no bank feeds, and no change to the frozen web app or the backend schema.
+11. **Not in this change.** No automatic linking, no transfers, no bank feeds, and no change to the frozen web app or the backend schema. (Transfers between cash and bank accounts are added in 6.4.2.)
+
+### 6.4.2 CPF from salary, transfers and card archive (owner, 25 Nov 2026; built)
+
+Mobile only. Every record stays on the phone; no backend or schema change.
+
+1. **CPF grows from salary each month.** For Singapore Citizens and PRs, Wealth adds each completed month's CPF contribution to the OA, SA (RA from 55) and MA lines.
+   - The contribution is worked out from the FIRE plan's gross monthly pay, using the same shared rates, age bands, PR graduated rates, allocation, S$8,000 monthly ceiling, S$102,000 annual ceiling and December bonus rule as the CPF projection. It is the employee and employer shares together.
+   - It is computed, not saved. Each line shows its latest entered balance plus the contributions for the months after that balance's date. Entering a new balance from a CPF statement restarts the count.
+   - Nothing is added to a CPF line that has no entered balance, and foreigners or general mode get nothing.
+   - Past months use the current gross pay; raises are not replayed.
+   - The CPF row says "Includes S$X from salary since <date>".
+   - The FIRE Planner already reads Wealth CPF balances, so it picks up the new totals.
+2. **Transfers between accounts.** Wealth gains a Transfer button that moves an amount from one cash or bank account to another, with From, To, Amount and Date fields.
+   - Both balances update after each account's latest entered balance.
+   - A transfer is not income or spending, so it never counts in Insights, budgets, Money Pulse or the ledger.
+   - It shows in Transactions as "Transfer · From → To", like card repayments, can be deleted, is exported to CSV with type `transfer`, and travels in the encrypted backup.
+   - Card repayments stay as they are. Transfers into investments or debts are not included.
+3. **Archiving a credit card debt.** Today an archived card still appears as an empty "Balance needed" debt; this is a bug.
+   - The archive sheet for a card debt offers two choices:
+     - **Move what you owe to a debt:** pick an existing debt or name a new one. The amount owed is added there as a dated balance, then the card is archived.
+     - **Delete card:** if no transactions, repayments or repeats use the card, it is deleted at once. Otherwise the sheet asks whether to move those N transactions to another account or delete them too.
+   - Either way the card stops tracking a balance, so it never comes back as "Balance needed".
+   - Wealth's Recent updates shows "Card archived" or "Card deleted" on that day (owner, 28 Nov 2026).
+4. **⋯ menus for Wealth items and accounts (owner, 28 Nov 2026; built).** Each Wealth row and each account in Accounts has a ⋯ button, and their edit sheets have the same ⋯ beside Close, so actions sit in one menu instead of extra buttons.
+   - An item that follows a cash or bank account: Edit, Transfer money (with that account as From), Archive (once a balance is entered) and Delete account.
+   - A credit card: Edit and Archive or delete card.
+   - Any other item: Edit, Move to Debts or Move to Assets (for an item keyed into the wrong list; its values stay, its type becomes Other to correct, and settings that only fit the old side are cleared), Archive, and Delete (permanent, with a confirmation; Archive keeps history).
+   - Accounts: Edit, Transfer money, Make default and Delete account. When an account cannot be deleted, the menu says why.
+   - Update (owner, 29 Nov 2026): the ⋯ is vertical. Every item except a card can Move to Debts or Move to Assets, CPF and account rows included; an account row becomes a separate item with today's value and the account stops counting by itself. Moving asks first. Every item except a card offers Transfer money; a card offers Pay this card. Deleting an account also removes its balance in Wealth. Saving an edit to a Wealth item or an account shows a "Save changes?" pop up listing each change, old to new.
+5. **Transfers with Wealth items (owner, 29 Nov 2026; built).** A transfer can move money between any two of: cash and bank accounts, and active Wealth items that follow no account (investments, CPF, property, loans and others). Into an asset adds to its value; out of an asset takes away; into a debt pays it down; out of a debt adds to it. The change counts from the item's latest entered value, so a newer value replaces it. Cards are paid with a card repayment instead. Transfers are never income or spending.
 
 ### 6.5 Wealth contributions
 
@@ -292,11 +367,17 @@ The phone runs the shared monthly engine (`calculateRetirement`) on the device. 
     The stage at the typed age is `primary`. The hero leads with it ("Age 58" / "Stop working in 2045"), and the other stage sits in the hero's (i). There is no "Full retirement" label.
 11. **The chosen age stays put** (replaced on 11 Oct 2026 by rule 29: the hero now leads with the realistic FIRE age). The stop-work age is the one the person chose, so investing more does not move it. What moves is "Earliest you could stop working", which the hero also shows when it comes before the chosen age.
 12. **Chart colours you can tell apart.** Solid lines: recorded values grey, growth blue, drawdown teal. Dashed lines: each FIRE stage in dark ink, and the month the money runs out in red. Each dashed line has its year at the foot and its age at the top ("Age 47"); neither row of labels overlaps. The amount needed is a dark dot. The axis always starts at zero: when the money runs out the line rests on zero and the red line marks when, with no negative numbers.
+    - **25 Nov 2026 (owner; built):**
+      - Axis amounts are compact (S$500k, S$1M, S$1.2M).
+      - A one-off inflow, such as the CPF withdrawal at 55 or a retirement account unlocking, shows as a step with a small marker and a legend entry ("CPF at 55", "SRS unlocks"), so a sudden rise is explained.
+      - For Barista FIRE, the legend names the second dashed line "Part-time ends".
+      - When labels at the foot would overlap, they stack on two rows instead of being dropped.
 13. **Apply a scenario.** After comparing, Try a scenario lists each figure as "Your plan → This scenario", one row per figure, with a change badge. Once something has changed, **Update plan** replaces Compare as the main button in the sheet's fixed footer, so it is always on screen. It saves the scenario to the plan, and changed spending is re-dated to this month.
 14. **Calm hero.** The hero shows the FIRE type, then the primary stage: one big figure and one line, "Age 58" / "Stop working in 2045" (Barista: "Go part-time in 2045"). Below that:
     - **On track or Shortfall**, judged by the projection.
     - **A progress bar** of current net worth (Home's figure, `useWealth().netWorth`) against the amount needed, both in today's money, labelled "x% of the way there".
     - **Amount needed** and **Current net worth**, with an (i) on why the plan grows only the ticked assets.
+    - **25 Nov 2026 (owner; built):** "Add balances to see progress" leaves the chip row. When some balances are missing, a line under Partial net worth names them ("Missing: Cash, DBS") with an "Add balance" button to Wealth.
     The projected amount moves to the "You're on track" card. The other stage (Coast age, or Stop part-time work), the earliest date and the inflation note sit behind the hero's (i). The Coast FIRE goal card was removed as confusing.
 15. **Years, not months.** Edit plan asks for the year you were born and the years an income starts and stops. Try a scenario asks for the year you stop working, and the month follows the birth month so the age stays whole.
 16. **Ideal FIRE timeline (owner, 10 Oct 2026).** "Your FIRE timeline" is the planned path, not a status list. It has one short row per event: label, date and age badge. The rows are:
@@ -352,10 +433,18 @@ Rules 22 to 27 come from the owner's own run through SG FIRE Planner (owner, 10 
     - **Gross monthly pay.** Recorded Salary take-home is shown as a hint.
     - **"I get a bonus":** a toggle, then bonus months (0–24).
     - **Spending now:** pre-filled from the average of up to 12 completed months of records, excluding Insurance and Health, and editable.
+      - Since 25 Nov 2026, a chip under the field reads "Your average: S$X a month". Tapping it fills the field.
+      - The chip is hidden when there are no records, and it replaces the "From your records" help sentence.
     - Lean, Regular and Fat now multiply "Spending now". Retirement spending is labelled "excluding insurance and healthcare" (rule 25).
-    - **Two lines on the Planner's "What to do" card:**
-      - "You invest X% of your take-home pay." Take-home here means gross pay minus the employee's CPF.
-      - "Saving 10% more of your pay (S$X a month) would let you stop working N years earlier." This compares the earliest funded date with and without the extra amount. If neither date exists, it says how much closer the extra brings you instead.
+      - Since 25 Nov 2026, the label is "How much you will spend per month in retirement (SGD)", with no info text.
+    - **Income outlook card (29 Oct 2026, replaces "Salary outlook"):**
+      - A chart of monthly pay from **Now** to **In {year}**, the goal year the timeline, budget and amounts needed use (going part-time for Barista FIRE). It sits below "Monthly budget in retirement". The (i) is one short line, not a list.
+      - **The figures live with the chart (1 Nov 2026):** no separate tiles. Ages sit above and years below the chart, drawn in the SVG and centred on their points (start, income ceiling, end), spaced with `placeAxisLabels` like the projection chart. Under the left end: title "Now", then pay. Under the right end: title "In {year}", then pay in the last working month (Actual $), then today's $. Title always comes before the number. The plot has no money axis, so masking stays simple.
+      - **"Predicted income ceiling at age X ({year})"** (was "Raises stop at"): a ring and dashed guide on the line, and a plain row with the pay then (no legend icon, like the other rows). The Edit plan field uses the same name.
+      - "Pay after CPF now" (Singapore only), "Yearly income now, with bonus" and "Share of pay after CPF you invest" (non SG: "Share of pay you invest").
+      - Copy avoids hyphens and dashes.
+      - Hidden when gross pay is 0. Pay never changes the FIRE date; monthly investing is set separately.
+    - **On the Planner's "What to do" card:** "Saving 10% more of your take-home pay (S$X a month) would let you stop working N years earlier." This compares the earliest funded date with and without the extra amount. If neither date exists, it says how much closer the extra brings you instead.
 24. **CPF projected from your balances (Singapore, Citizen or PR).**
     - **Payout source.** "From my CPF balances" is the default once balances are typed. The other two choices are "From the retirement sum" (rule 18) and "I'll type CPF's figure".
     - **Inputs:**
@@ -486,6 +575,11 @@ Rules 22 to 27 come from the owner's own run through SG FIRE Planner (owner, 10 
       - Homy.sg.
 
       Prices change every quarter, so the dates are shown.
+      - **Fill it in for me (owner, 25 Nov 2026; built).** This replaces the singles and couples list with a small "Fill it in for me" button.
+        - It asks for the housing type (BTO 2-room Flexi, BTO 4-room, Resale 3-room, Resale 4-room, New condo 2-bedroom, Condo median) and single or dual income.
+        - It fills Home budget (the grown price, using the midpoint of a range), the 25% downpayment and the 25-year loan payment.
+        - With dual income, each figure is halved so the person enters their own share, marked "Your half".
+        - The price data is keyed by housing type, not by singles or couples.
       - **Purchase year (owner, 11 Oct 2026):** "Plan to buy" asks "Year you'll buy". That year also starts the OA home-loan payments, and the Home downpayment it offers to add falls in that year.
       - **How prices show:** each average is grown by the plan's inflation from 2026 to the purchase year ("about S$520,000 in 2031"), with today's money beside it.
       - **Which figure to type:** big costs are typed in today's money (rule 20), and the engine adds inflation itself, so the tooltip says to type the today's-money figure.
@@ -530,12 +624,12 @@ Rules 22 to 27 come from the owner's own run through SG FIRE Planner (owner, 10 
       - Rows show no tags (Cash, Counts toward FI, Locked in CPF and so on) and no "As of" date.
       - **Net worth** leaves out CPF that has "Counts toward FI" switched off.
       - "Assets" becomes **Total assets**, which still includes all CPF.
-      - The debts figure, the bar and the Debts card show only when there is a debt. Adding a debt stays in the + menu.
+      - The debts figure and the bar show only when there is a debt. *Updated 31 Oct 2026:* the Debts card always shows, with its own Add button and "Add a mortgage, loan or credit card." when empty. Its Add opens a debt-only sheet; the Assets Add sheet switches between Asset and Contribution only. The Emergency fund tag shortens to "EF" in the list.
       - Home and the FIRE Planner use the same net worth.
 
 32. **Home auto-fill, SA label and Total assets tooltip (owner, 11 Oct 2026).**
     - **CPF SA:** Wealth and the plan form say "SA", not "SA or RA". Few people adding CPF are past 55. Lines saved as "CPF SA or RA" are renamed "CPF SA" when the app loads.
-    - **Total assets** has an (i) on Home and in Wealth. In Singapore mode it reads: everything you own, including CPF and your home; net worth leaves out any CPF switched off from counting toward FI. Home's line under net worth shows Debts only when there is a debt.
+    - **Total assets** has an (i) on Home and in Wealth. In Singapore mode it reads: everything you own, including CPF and your home; net worth leaves out any CPF switched off from counting toward FI. Home's line under net worth shows Debts only when there is a debt. *Superseded 30 Oct 2026: Home's hero shows net worth and this month's change only; Total assets, Debts and FI assets live on the Wealth hero, and tapping Home's net worth opens Wealth.* *Wealth hero, 7 Nov 2026: label left and amount right on every row so figures align; Assets has a bar split by type (Cash, Investments, CPF/Retirement, Property, Other) with a legend of amounts; then Debts and FI assets (i). The Assets (i) and the unlabelled assets vs debts bar are removed; sections are titled "Assets" and "Debts" without "(balances in SGD)".*
     - **Annual healthcare spending** gets its tooltip back, so the three healthcare fields line up. The tap-area fix from rule 31 stops the stray pop-up.
     - **Plan to buy:**
       - "Year you'll buy" becomes **Age you'll buy**; the purchase year is the birth year plus that age, shown as "That's 2031." under the field.
@@ -696,6 +790,54 @@ The future card rules dataset would need to represent reward categories, earn ra
 
 This capability depends on a carefully maintained and traceable Singapore card rewards data source. The calculator itself is expected to be straightforward; the difficult product and operational work is keeping issuer rules, exclusions, caps, minimum spends, and promotional periods accurate over time.
 
+### 8.2 Future plans: statement import and migration template (owner, 25 October 2026)
+
+**Status (owner, 7 November 2026):** item 1 is **Current** on mobile as *Import transactions* (Profile › Your data, and the Transactions ⋯ menu). It reads CSV and Excel (.xlsx, .xls) files on the phone (Excel through SheetJS 0.20.3 from the official SheetJS source), guesses the columns from their names (FireBuddy's own export, Money Manager style and the template are recognised; every column can be changed), reads day first, month first or year first dates, and takes income or expense from a column, from the amount's sign, or as one type for the whole file. Category names with no exact match of the same type are listed for the person to match to an existing category, add as a new category (owner, 7 November 2026), or leave Uncategorised; no category is created without the person asking. Money put into investments (an expense in a category named Investments) is not spending in FireBuddy (6.5). The import offers three choices for it (owner, 7 November 2026): **Contributions in Wealth** (the default when the person has an investment holding; they pick the holding, and a contribution already recorded there on the same date and amount is not added again), **Leave them out**, or **Spending**. Contributions record money put in; the holding's value still comes from its snapshots. A switch, "Also add $X to the holding's value", adds the total as a new value dated today; it is on by default only when the holding's value is $0, so a value already entered isn't counted twice (owner, 7 November 2026). Each Wealth asset row shows its total put in. Investment income is imported as usual. A built-in Subscriptions expense category was added for imports from other apps. The review shows rows to add, totals and date range, and rows left out (transfers, unreadable dates or amounts, zero amounts, dates after today, other currencies). Possible duplicates (same date, type, amount and note as an existing record) are left out unless the person includes them. Rows are added at once as ordinary editable transactions. Limits: 5 MB and 5,000 rows a file. **Three routes (owner, 7 November 2026):** CSV, Excel, and a Money Manager backup (.mmbak) read directly. A backup is Money Manager's SQLite database; a small read only SQLite reader in `packages/shared/src/sqlite-reader.ts` turns it into the same columns (deleted records left out, subcategories rolled up to their main category, the subcategory name used when there is no note), so the same review applies. Backups may be up to 25 MB; past 5,000 records the person is asked to export a year at a time to Excel. Category names match without emoji ("🍜 Food" matches Food), and balance adjustments (Money Manager's "Modified Bal.") are left out like transfers. Checked against two real backups (2023 and 2026). **Spreadsheet planners (owner, 8 November 2026):** when an Excel file has more than one sheet, the person chooses the sheet (FireBuddy preselects the first one it can read as transactions or monthly totals). A **monthly totals** sheet (category names down the side, months across the top, such as a yearly cash flow planner) is read as one transaction per filled cell, dated the last day of that month, with the row name and "monthly total" as the note (for example "Food, monthly total"), so a later import of the same sheet is caught as duplicates. The year comes from the month headings (Jan 2024) or a year row above the block (2024); when the sheet has none, the person picks the year. Section headings set the type: a heading with "income" makes the rows below income, one with "invest" makes them money put into investments (category Investments, the row name as the note, handled by the investment choice above), and other headings (Expenses, Essentials, Others) make them expenses. When a sheet has section headings, rows above the first heading are treated as a summary and left out. Rows named like totals, averages or savings rates, the Total and Avg columns, and empty, zero or unreadable cells are left out. After that the usual category matching and review apply. Net worth lists, projections, budgets and card or miles trackers in a planner are not imported; holdings are added in Wealth. Items 2 and 3 stay **KIV / Later**.
+
+Before 7 November both capabilities were **KIV / Later**, not committed to the next mobile release. Build the migration template first, then supported bank statement formats using the same preview and validation pipeline. These are user selected file imports processed on the phone; records and statement files must not be uploaded to the backend or an AI provider. They do not require bank connections or banking credentials.
+
+1. **FireBuddy import template.** Offer a downloadable CSV template, a filled example and field instructions so users can reshape exports from another tracker. Proposed minimum row fields are date, amount and income/expense type, with a batch choice for type when the file contains only one type. Allow account and currency to be selected once per batch unless columns override them. Category, description, tags and MCC are optional; unknown categories require mapping, an explicit uncategorised choice or row exclusion. Missing MCC must never block an otherwise valid import. Keep this user template separate from internal database seed CSVs and the current export format, whose IDs and timestamps are not required from a migrating user.
+2. **Bank statement import.** Start with explicitly supported bank CSV formats after testing redacted examples for each format. PDF and scanned statement import remain a separate feasibility investigation; do not promise support for every bank or layout. Preview date conventions (transaction versus posting date), debit/credit signs, currency, refunds, fees and duplicate candidates. Identify transfers and credit card repayments for explicit review so they do not inflate income or spending. Statement balances must not silently overwrite Wealth snapshots, and importing historical rows must preview their impact on linked account balances.
+3. **Optional MCC enrichment.** Preserve an MCC as a four digit string and record whether it was supplied by the source file, entered by the user or inferred. Keep it distinct from FireBuddy's income/expense category. Missing codes stay unknown, and user entered or inferred codes must not be presented as issuer verified. Historical category insights should work without MCC. MCC based analysis and the future Card and Rewards Optimizer depend on a separate usefulness assessment and maintained reward rules; collecting a code alone does not promise accurate card recommendations.
+
+Acceptance before implementation is considered complete:
+
+- A file with no MCC can complete import. Date, amount, type, account and currency are resolved before committing; ambiguous dates and unsupported currencies require a user decision rather than a silent conversion.
+- Mapping and preview show valid rows, errors, exclusions, duplicate candidates and totals. A repeated import is detected without automatically discarding legitimate repeated purchases.
+- No records change before explicit confirmation. Invalid rows and interrupted imports leave no silent partial writes; provide a batch result and a way to undo that batch without replacing unrelated records.
+- Importing income, expenses, refunds, transfers and repayments produces the reviewed cash flow and linked balances. Categories remain typed and transactions remain editable.
+- Parsing and validation logic belongs in reusable shared modules where practical, while file picking and local persistence belong to mobile. Add representative format, duplicate, balance and failure recovery tests when implementing.
+
+### 8.3 Tester community review (25 October 2026)
+
+See [the feedback assessment](TESTER_FEEDBACK_2026_10_25.md) for the report evidence, current code checks and disposition of every suggestion. Prioritise reproducing and measuring navigation and data update lag on a physical Android release build. Google and phone number sign in are declined under the current account free mobile direction. Onboarding and Contact us already exist; validate their discoverability before adding another flow. Specific usability defects should enter the next release backlog once reproduced. A community forum is KIV and has no delivery commitment.
+
+### 8.4 Next: quick add and spending alert capture (owner, 21 November 2026)
+
+**Status: Next, docs only, not built.** The goal is less typing when recording card spending, without sending anything off the phone.
+
+**Quick add shortcut (Android and iPhone).** Long pressing the app icon shows an **Add expense** shortcut, with its own label and icon (not just "FireBuddy"), that opens Add transaction directly. On Android it can also be pinned to the home screen as a separate icon.
+
+**Prefilled Add link (Android and iPhone).** `firebuddy://add-transaction` accepts optional `amount`, `merchant`, `date` and `source`. Add transaction opens with those values filled in and the person still taps Save. On iPhone, a help page behind an (i) explains a Shortcuts "Transaction" automation that sends Apple Pay taps to this link. iPhone never lets apps read other apps' notifications, so this is the only iPhone capture route.
+
+**Android alert capture (opt in).** When the person turns on Notification access for FireBuddy, the phone reads spending alerts from an allowlist of apps:
+
+- banks: DBS digibank and PayLah (first)
+- wallets: Google Wallet and Samsung Wallet
+- email: bank alert emails from **any bank** arriving in Gmail or Outlook (owner, 21 November 2026). Only notifications whose sender is on a list of bank alert addresses (DBS, OCBC, UOB, Citi, HSBC, Standard Chartered, Maybank, Trust, GXS and similar) are kept; every other email notification is dropped without being stored. This reads the notification preview, not the inbox. Inbox access would need Gmail sign in and a paid Google security review, so it is out of scope.
+
+Rules:
+
+0. **Off unless the person chooses it** (owner, 21 November 2026). On Android the welcome asks once, after the country step: "Add spending from bank alerts?" with one line of explanation, an (i) for details, and **Turn on** or **Not now**. Turn on opens Android's Notification access screen; Not now leaves it off. People who finished the welcome before this ships see the same question once as a Home card. A Profile switch turns it on or off at any time; off stops capture and clears pending alerts. iPhone and Expo Go never show it.
+1. **Ask first.** Every captured alert goes to a **To review** list (a card with a count on Home and Transactions). Nothing is saved to the ledger until the person confirms it in the prefilled Add transaction sheet. Dismiss removes it and changes nothing else.
+2. **One payment, one item.** The bank alert, Google Wallet alert and email for the same payment become one review item marked "Seen in N alerts". Alerts match on the same amount and currency, plus the same card or account last 4 when both show it, within 10 minutes for app alerts or 24 hours when one is an email. Time is the payment time printed in the alert when it has one (DBS emails show "20 Nov 08:36 (SGT)"), otherwise the time the notification arrived. An amount with no currency (Google Wallet shows "$2.10") takes the setup currency. Merchant names are not used to match because sources spell them differently; the clearest one is kept. Two alerts from the same source never merge, so two genuine identical purchases stay separate. A confirmed or dismissed item keeps a fingerprint for 24 hours so a late email cannot bring it back.
+3. **Skip, don't guess.** OTPs, declined payments, pending holds and unrecognised formats are ignored. Refunds are offered as income for review. Banks with their own reader (DBS first) fill in the shop and account. For other banks' emails a general reader takes the amount only when the alert shows exactly one amount and spending words (paid, spent, debited, transaction, PayNow); the shop is left blank for the person to fill in. Per bank readers are added over time.
+4. **On the phone only.** Alert text is stored only on the device, parsed in `packages/shared`, never written to Supabase or the backend, and never sent to DouDou or OpenAI. Raw alert text is deleted once its item is confirmed or dismissed.
+5. **Battery.** The listener runs only when Android delivers a notification: no polling, timers, wake locks, GPS or network. Apps not on the allowlist are dropped first in native code, and parsing waits until the app opens. Setup tips for battery savers that stop the listener (set battery use to Unrestricted) sit behind an (i).
+6. **Account match.** The account is suggested from the card last 4 where an account has it; otherwise the default account is used and can be changed.
+
+Build notes: a native Expo module and config plugin, so it needs an EAS build and is hidden in Expo Go. Play Console data safety and permission declarations must be updated before release. Parsers are tested with real alert texts supplied by the owner with personal details removed.
+
 ## 9. Current: routed DouDou
 
 Routed DouDou is **Current**. It uses one structured planning call, one fixed read-only data tool when needed, optional curated retrieval, and at most one final answer generation call. It is a bounded orchestrator, not an autonomous or iterative agent.
@@ -750,7 +892,6 @@ The 10 Oct 2026 review of SG FIRE Planner and Tree of Wealth found these as well
 3. **Insurer premium tables.** Integrated Shield tier premiums by age and MediSave withdrawal limits. A monthly healthcare line with its own growth rate was built instead (rule 25). Premiums differ by insurer and change every year, so a fixed table would be wrong.
 4. **Households.** A partner, dependents and parent support. Waits because it changes the plan's shape (two ages, two CPF accounts), not a field.
 5. **Earnings detail.** Gross pay and bonus months were built (rule 23). Still waiting:
-   - salary growth beyond inflation;
    - income tax, including citizen and PR tax treatment;
    - life events such as a career break or pay cut.
 
@@ -860,6 +1001,26 @@ Make the Expo app the real product and ship it to Google Play. In order:
 
 Exit condition: section 15.2 passes on a physical Android phone, and no screen depends on illustrative data outside labelled demo mode.
 
+### Phase 2.1: Next data safety and device security
+
+Android 1.0.0 is live. Build section 2.4 in this order, each as its own change:
+
+1. **Data safety** (rules 1 to 4). JavaScript only, apart from raising the Android store cap, which needs a new build.
+2. **Device security** (rules 5 to 8). Adds a native module and changes `app.json`, so it needs a new build. Rule 8 is a wording change only.
+3. **Backup reminder, Undo and portrait lock** (rules 9 to 11).
+
+Exit condition: a failed launch read leaves storage untouched; a 10,000 entry ledger saves and reloads on a physical Android phone; a damaged backup file is rejected without changing any record.
+
+### Phase 2.2: Next quick add and alert capture
+
+Build section 8.4 in this order, each as its own change:
+
+1. **Quick add shortcut and prefilled Add link** (both phones). Needs a new build for the icon shortcut.
+2. **Shared parser and duplicate merging** with unit tests (DBS, Google Wallet, bank emails). No native code.
+3. **Android listener, Profile switch and To review list.** Native module, new build, Play Console declarations.
+
+Exit condition: on a physical Android phone, one card payment that triggers a bank, Google Wallet and email alert shows once in To review; confirming saves the right amount; dismissing leaves no record.
+
 ### Phase 3: Later monthly planning
 
 Evolve category budgets into Spending Plan and add Life Goals.
@@ -867,6 +1028,8 @@ Evolve category budgets into Spending Plan and add Life Goals.
 ### Phase 4: Later data depth
 
 Add reviewable CSV import, expanded analytics, drilldowns, anomaly depth, and recurring detection.
+
+The import sequence is the FireBuddy migration template first, supported bank CSV statements second, and a separate feasibility review for PDF statements. Optional MCC enrichment remains exploratory. See section 8.2.
 
 ### Phase 5: Current routed DouDou
 
@@ -956,3 +1119,18 @@ Spending Plan, Life Goals, CSV import, recurring detection, and deeper planning 
 | 19 | As a user, I want to receive **warnings when I am approaching or exceeding my budget** so that I can adjust my spending. | Could |
 | 20 | As a user, I want to **adjust my FIRE assumptions** so that my FIRE projections reflect my circumstances. | Could |
 | 21 | As a user, I want FireBuddy to explain **why my spending or savings changed compared with previous months** so that I can understand changes in my financial behaviour. | Could |
+
+
+## Mobile foreign transactions and reporting currency (25 October 2026)
+
+Implemented before transaction import. Mobile only; the deployed web and backend behavior is unchanged.
+
+1. **Account currency** is fixed for the dataset after welcome or explicit confirmation. Accounts share that currency; budgets, Wealth, repayments, FIRE inputs and DouDou calculations continue to use it. Country changes affect regional features independently.
+2. **Foreign transactions** store `amount` as the authoritative account charge or receipt and optional `originalAmount` and `originalCurrency`. Both income and expense entry offer an actual charged amount or a manual original-to-account rate. Conversion direction is explicit. Editing, duplication, recurring copies, CSV and encrypted backup preserve both amounts. Choosing account currency removes foreign metadata. Recurring foreign amounts stay fixed until edited; they do not imply a live exchange rate.
+3. **Reporting currency** is display only. Dataset settings contain `accountCurrency`, `reportingCurrency`, `reportingRate` and `rateUpdatedAt`. A positive manual account-to-reporting rate is required; returning to account currency uses one. Convert completed summary totals and money chart labels, while account entries, balances and calculation inputs retain their own labels. Converted reports show an estimate notice and update date. Dimensionless results and retirement dates are unchanged. Profile edits the rate.
+4. **Arithmetic** uses decimal integer operations with explicit currency precision and half up rounding. Offered JPY, KRW and VND use zero minor units; all other offered currencies use two. Reject malformed or nonpositive money/rates, overflow and transaction conversions rounding to zero. Completed report totals may be zero. Report values outside supported bounds show an explicit unavailable state.
+5. **Migration and restore** preserve numeric values. Existing installations propose the old selected currency and require confirmation because previous switches only changed labels. Mixed historical currencies cannot be inferred. Older transactions need no foreign metadata. Modern encrypted backups restore dataset currency settings; missing settings trigger currency confirmation. A malformed rate is rejected before backup records replace current records. Currency confirmation also aligns old Wealth currency labels without converting their numeric values.
+6. **Export and privacy**: mobile CSV exports account money, replaces the fixed SGD amount heading with Amount plus Account Currency, and appends original amount, original currency and effective account units per original unit. Repayment transfers have matching columns and blank foreign metadata. Existing shared CSV callers keep the web/backend column contract. DouDou receives only the existing selected, masked aggregate facts and country; no foreign transaction metadata, reporting rate or additional raw data is sent.
+7. **Offline scope**: no exchange rate download, network request, new production dependency, transaction import, release build or publishing is included.
+
+Verification commands: `npm run test:shared`, `npm run typecheck:shared`, `npm run typecheck:mobile`, `npm run lint:mobile`, plus mobile workspace `test:currency`, `test:store`, `test:wealth-card`, `test:card`, `test:display` and `test:reminder`. The tests cover rounding, precision, invalid rates, original preservation, fixed repeats, encrypted backup, CSV, legacy confirmation state, restore/restart and hidden amount formatting. Native narrow Android layouts and physical offline save/reload still require device acceptance; there was no connected Android device in this implementation session.

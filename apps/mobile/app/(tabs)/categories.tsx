@@ -24,7 +24,7 @@ import { useTheme } from '@/lib/theme';
 /** Category cards with this month's spend against each budget, plus the full breakdown list. */
 export default function CategoriesScreen() {
   const { theme, shadows } = useTheme();
-  const { money, percent } = usePrivacy();
+  const { reportMoney: money, percent } = usePrivacy();
   const { categories, transactions, addCategory, updateCategory, deleteCategory, notify } = useFireBuddy();
   const month = useCurrentMonth();
   const [type, setType] = useState<TransactionType>('expense');
@@ -79,7 +79,7 @@ export default function CategoriesScreen() {
           <Pressable
             key={category.id}
             accessibilityRole="button"
-            accessibilityLabel={category.isDefault ? (category.categoryType === 'expense' ? `Set a budget for ${category.name}` : `${category.name}, built-in category`) : `Edit ${category.name}`}
+            accessibilityLabel={`Edit ${category.name}`}
             onPress={() => setEditing(category)}
             style={[styles.card, shadows.card, { backgroundColor: theme.surface, borderColor: theme.line }, grid.itemWidth ? { width: grid.itemWidth } : null]}
           >
@@ -88,7 +88,7 @@ export default function CategoriesScreen() {
                 <PressOverlay pressed={pressed} radius={radii.card} />
                 <View style={styles.cardTop}>
                   <CategoryAvatar category={category} size="card" />
-                  {!category.isDefault || category.categoryType === 'expense' ? <Pencil size={16} color={theme.ink3} strokeWidth={1.9} /> : null}
+                  <Pencil size={16} color={theme.ink3} strokeWidth={1.9} />
                 </View>
                 <AppText variant="bodySemibold" numberOfLines={1}>{category.name}</AppText>
                 {category.categoryType === 'expense' ? (

@@ -8,7 +8,8 @@ import { AppText } from './Text';
 
 export interface ConfirmDialogProps {
   open: boolean;
-  title: string;
+  /** Leave out for a one line question; the message is then centred. */
+  title?: string;
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -34,7 +35,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   return (
     <BottomSheet open={open} onClose={onCancel} title={title} scroll={false} dismissable={!busy}>
-      <AppText variant="body" tone="ink2">{message}</AppText>
+      <AppText variant="body" tone="ink2" style={title ? undefined : styles.centred}>{message}</AppText>
       {error ? <AppText variant="bodySmall" tone="danger" style={styles.error}>{error}</AppText> : null}
       <View style={styles.actions}>
         <Button label={confirmLabel} variant={tone} block loading={busy} onPress={onConfirm} />
@@ -45,6 +46,10 @@ export function ConfirmDialog({
 }
 
 const styles = StyleSheet.create({
+  centred: {
+    textAlign: 'center',
+    marginTop: spacing.sm,
+  },
   error: {
     marginTop: spacing.md,
   },

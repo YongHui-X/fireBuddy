@@ -16,7 +16,9 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { DonutChart } from '@/components/charts/DonutChart';
+import { MoneyPulseCard } from '@/components/home/HomeCards';
 import { TrendChart } from '@/components/charts/TrendChart';
+import { AccountSpendingCard } from '@/components/insights/AccountSpendingCard';
 import { Screen } from '@/components/layout/Screen';
 import { TransactionDetailsSheet } from '@/components/transactions/TransactionDetailsSheet';
 import { TransactionRow } from '@/components/transactions/TransactionRow';
@@ -25,6 +27,7 @@ import { Card, CardHeader } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { PageToolbar } from '@/components/ui/PageToolbar';
 import { PressOverlay } from '@/components/ui/PressOverlay';
@@ -32,6 +35,7 @@ import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { AppText } from '@/components/ui/Text';
 import { radii, spacing } from '@/constants/tokens';
 import { useInsights } from '@/hooks/use-insights';
+import { usePeriodSummary } from '@/hooks/use-ledger';
 import { shareTransactionsCsv } from '@/lib/export-csv';
 import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { usePrivacy } from '@/lib/privacy';
@@ -41,12 +45,13 @@ const rangeOptions = insightRanges.map((value) => ({ value, label: insightRangeL
 
 /**
  * Expense analytics: a Day / Week / Month / Year control (or one chosen month), the category
- * breakdown donut, the trend bars and the largest entries. Income never appears here, as on the web.
+ * breakdown donut, spending per account, the trend bars and the largest entries. For a month (this one or a picked one) or
+ * the year so far, a Money Pulse adds income and the savings rate; the other cards stay expense-only.
  */
 export default function InsightsScreen() {
   const router = useRouter();
   const { theme } = useTheme();
-  const { money, percent } = usePrivacy();
+  const { reportMoney: money, percent } = usePrivacy();
   const { month: requestedMonth } = useLocalSearchParams<{ month?: string }>();
   const { categories, accounts, tags, getCategoryById, getAccountById, deleteTransaction, notify } = useFireBuddy();
   const [range, setRange] = useState<InsightRange>('month');
@@ -58,6 +63,16 @@ export default function InsightsScreen() {
   const [exporting, setExporting] = useState(false);
 
   const insights = useInsights({ range, month });
+  const currentMonth = getDeviceMonthKey();
+  // Money Pulse for a whole month or the year so far; a day or week is too short for a savings rate.
+  const pulse = month
+    ? { name: formatMonthLabel(month), phrase: month === currentMonth ? 'this month' : `in ${formatMonthLabel(month)}` }
+    : range === 'month'
+      ? { name: formatMonthLabel(currentMonth), phrase: 'this month' }
+      : range === 'year'
+        ? { name: insights.bounds.startDate.slice(0, 4), phrase: 'this year' }
+        : null;
+  const pulseSummary = usePeriodSummary(insights.bounds.startDate, insights.bounds.endDate);
   const periodLabel = month ? formatMonthLabel(month) : `This ${insightRangeLabels[range].toLowerCase()}`;
   const boundsLabel = insights.bounds.startDate === insights.bounds.endDate
     ? formatLongDate(insights.bounds.startDate)
@@ -65,14 +80,22 @@ export default function InsightsScreen() {
   const monthly = month !== null || range === 'year';
   const describePeriod = (point: ExpenseSeriesPoint) => (monthly && point.period.length === 7 ? formatMonthLabel(point.period) : formatDateLabel(point.period));
 
+  /** Open Transactions on the period shown here: the month itself, or the day, week or year as a date range. */
+  function viewTransactions() {
+    const saved = String(Date.now());
+    const shownMonth = month ?? (range === 'month' ? currentMonth : null);
+    if (shownMonth) router.navigate({ pathname: '/transactions', params: { month: shownMonth, saved } });
+    else router.navigate({ pathname: '/transactions', params: { from: insights.bounds.startDate, to: insights.bounds.endDate, saved } });
+  }
+
   async function exportCsv() {
     if (exporting) return;
     setExporting(true);
     try {
       const shared = await shareTransactionsCsv(insights.expenses, categories, accounts, tags, { transactionType: 'expense', ...insights.bounds });
-      if (!shared) notify('Sharing is not available on this device.');
+      if (!shared) notify('Sharing is not available on this device.', 'error');
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Unable to export expenses.');
+      notify(error instanceof Error ? error.message : 'Unable to export expenses.', 'error');
     } finally {
       setExporting(false);
     }
@@ -116,8 +139,10 @@ export default function InsightsScreen() {
         </View>
       </Card>
 
+      {pulse ? <MoneyPulseCard summary={pulseSummary} monthName={pulse.name} periodPhrase={pulse.phrase} /> : null}
+
       <Card>
-        <CardHeader title="Spending breakdown" subtitle={`${periodLabel} by category`} />
+        <CardHeader title="Spending breakdown" subtitle={periodLabel} />
         {insights.breakdown.length ? (
           <View style={styles.breakdown}>
             <DonutChart data={insights.breakdown} total={insights.total} periodLabel={periodLabel} />
@@ -128,7 +153,7 @@ export default function InsightsScreen() {
                     <AppText variant="captionMedium" style={styles.shareText}>{percent(row.share)}</AppText>
                   </View>
                   <AppText variant="bodySmall" numberOfLines={1} style={styles.legendName}>{row.name}</AppText>
-                  <AppText variant="amountSmall">{money(row.amount)}</AppText>
+                  <AppText variant="amountSmall" numberOfLines={1} style={styles.legendAmount}>{money(row.amount)}</AppText>
                 </View>
               ))}
             </View>
@@ -138,8 +163,10 @@ export default function InsightsScreen() {
         )}
       </Card>
 
+      <AccountSpendingCard rows={insights.byAccount} periodLabel={periodLabel} />
+
       <Card>
-        <CardHeader title="Expense trend" subtitle={monthly && !month ? 'Monthly totals this year' : `Daily totals, ${boundsLabel}`} />
+        <CardHeader title="Expense trend" subtitle={periodLabel} />
         <TrendChart points={insights.series} average={insights.average} describePeriod={describePeriod} />
         {insights.peak ? (
           <AppText variant="caption" tone="ink2" style={styles.peakNote}>
@@ -149,14 +176,18 @@ export default function InsightsScreen() {
       </Card>
 
       <Card>
-        <CardHeader title="Top spending" subtitle={insights.top.length ? `Largest ${insights.top.length === 1 ? 'expense' : `${insights.top.length} expenses`}` : 'Nothing recorded in this range'} />
+        <CardHeader
+          title="Top spending"
+          subtitle={periodLabel}
+          action={insights.top.length ? <Button label="View all" variant="text" size="compact" accessibilityLabel={`View all transactions, ${periodLabel.toLowerCase()}`} onPress={viewTransactions} /> : undefined}
+        />
         {insights.top.map((transaction, index) => (
           <TransactionRow
             key={transaction.id}
             transaction={transaction}
             category={getCategoryById(transaction.categoryId)}
             account={getAccountById(transaction.accountId)}
-            meta={`${formatDateLabel(transaction.date)} · ${getCategoryById(transaction.categoryId)?.name ?? 'Uncategorised'}`}
+            trailingMeta={formatDateLabel(transaction.date)}
             onPress={setViewing}
             first={index === 0}
           />
@@ -259,6 +290,9 @@ const styles = StyleSheet.create({
   legendName: {
     flex: 1,
     minWidth: 0,
+  },
+  legendAmount: {
+    flexShrink: 0,
   },
   peakNote: {
     marginTop: spacing.md,

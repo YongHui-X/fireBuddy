@@ -1,5 +1,7 @@
 import {
+  formatShortDate,
   type CategoryBudgetRow,
+  type ExpectedIncome,
   type MonthSummary,
   type SpendingBreakdownRow,
   type Transaction,
@@ -12,7 +14,7 @@ import { useWealth } from '@/hooks/use-wealth';
 import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { usePrivacy } from '@/lib/privacy';
 import { useTheme } from '@/lib/theme';
-import { useRegion } from '@/lib/user-profile';
+import { ESTIMATED_HELP, NET_WORTH_HELP } from '@/lib/wealth-display';
 
 import { DonutChart } from '../charts/DonutChart';
 import { TransactionRow } from '../transactions/TransactionRow';
@@ -26,20 +28,21 @@ import { AppText } from '../ui/Text';
 
 /**
  * The net worth headline, set straight on the navy hero like a wallet balance: the label with
- * the app-wide privacy eye beside it, the figure in white, this month's change, and the asset and
- * debt totals. Reads the latest dated wealth values.
+ * the app-wide privacy eye beside it, the figure in white and this month's change. Only those two
+ * figures: totals, debts and FI assets sit in Wealth, which the figure opens (owner, 30 Oct 2026).
+ * Reads the latest dated wealth values.
  */
 export function NetWorthHeadline({ monthName, onOpenWealth }: { monthName: string; onOpenWealth?: () => void }) {
   const { theme } = useTheme();
-  const { money, signedMoney, hidden, toggle } = usePrivacy();
-  const { netWorth, assetTotal, liabilityTotal, liabilities, monthlyChange, active, missingValues } = useWealth();
-  const { isSingapore } = useRegion();
+  const { reportMoney: money, reportSignedMoney: signedMoney, hidden, toggle } = usePrivacy();
+  const { netWorth, monthlyChange, active, missingValues, hasValuedPositions, estimatedValues } = useWealth();
   const EyeIcon = hidden ? EyeOff : Eye;
 
   return (
     <View style={styles.headline}>
       <View style={styles.headlineLabelRow}>
-        <AppText variant="overline" tone="heroMuted">Net worth</AppText>
+        <AppText variant="overline" tone="heroMuted">{missingValues ? 'Partial net worth' : estimatedValues ? 'Estimated net worth' : 'Net worth'}</AppText>
+        <InfoButton title="Net worth" body={estimatedValues ? `${NET_WORTH_HELP} ${ESTIMATED_HELP}` : NET_WORTH_HELP} tone="hero" />
         {/* A bare icon rather than an IconButton so it sits beside the label; hitSlop keeps the target comfortable. */}
         <Pressable
           accessibilityRole="button"
@@ -52,10 +55,17 @@ export function NetWorthHeadline({ monthName, onOpenWealth }: { monthName: strin
           <EyeIcon size={16} color={theme.heroInkMuted} strokeWidth={2} />
         </Pressable>
       </View>
-      {/* The figure takes Home's highlight colour; a negative net worth stays in plain ink, since gold reads as good news. */}
-      <AppText variant="balance" tone="hero" numberOfLines={1} adjustsFontSizeToFit style={active.length && netWorth >= 0 ? { color: theme.homeHero.figure } : undefined}>
-        {active.length ? signedMoney(netWorth, 0) : '—'}
-      </AppText>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint="Opens Wealth"
+        disabled={!onOpenWealth}
+        onPress={onOpenWealth}
+        style={({ pressed }) => (pressed ? styles.headlineEyePressed : null)}
+      >
+        <AppText variant="balance" tone="hero" numberOfLines={1} adjustsFontSizeToFit style={active.length ? { color: theme.homeHero.figure } : undefined}>
+          {hasValuedPositions ? signedMoney(netWorth, 0) : '—'}
+        </AppText>
+      </Pressable>
       <View style={styles.headlineMeta}>
         {monthlyChange !== null ? (
           <Chip
@@ -70,46 +80,56 @@ export function NetWorthHeadline({ monthName, onOpenWealth }: { monthName: strin
           <AppText variant="caption" tone="heroMuted" accessibilityRole="link" onPress={onOpenWealth} suppressHighlighting>
             Add your savings in Wealth to see your net worth.
           </AppText>
-        ) : missingValues ? (
-          // Mirrors the Wealth screen: a total built on unvalued positions says so.
-          <Chip
-            label={`${missingValues} position${missingValues === 1 ? ' has' : 's have'} no value yet`}
-            tone="heroNeutral"
-            round
-            onPress={onOpenWealth}
-          />
-        ) : null}
-        {active.length ? (
-          // Debts show only when there are any (owner, 11 Oct 2026).
-          <View style={styles.headlineTotals}>
-            <AppText variant="caption" tone="heroMuted" numberOfLines={1} style={styles.headlineTotalsText}>
-              Total assets {signedMoney(assetTotal, 0)}{liabilities.length ? ` · Debts ${money(liabilityTotal, 0)}` : ''}
-            </AppText>
-            <InfoButton title="Total assets" body={isSingapore ? 'Everything you own, including CPF and your home. Net worth leaves out any CPF you switched off from counting toward FI.' : 'Everything you own, including pensions and your home.'} tone="hero" />
-          </View>
         ) : null}
       </View>
+      {missingValues ? <AppText variant="caption" tone="heroMuted" accessibilityRole="link" onPress={onOpenWealth}>Add current balance</AppText> : null}
     </View>
   );
 }
 
-/** "Where it went": income at the top, then a split bar of expenses against savings. */
-export function MoneyPulseCard({ summary, monthName }: { summary: MonthSummary; monthName: string }) {
+/** Praise by savings rate (owner, 7 Nov 2026). Left out while amounts are hidden, since the band would hint at the rate. */
+function savingsPraise(rate: number) {
+  if (rate > 0.5) return 'great job!';
+  if (rate >= 0.15) return 'keep it up!';
+  return 'you can do better!';
+}
+
+/**
+ * "Where it went": income at the top, then a split bar of expenses against savings. Home shows the
+ * current month; Insights shows whichever single month is in view, so `periodPhrase` names it.
+ * Before payday Home passes `expected` income, so the card shows how the month is tracking
+ * instead of S$0 income (owner, 5 Dec 2026).
+ */
+export function MoneyPulseCard({ summary, monthName, periodLabel = monthName, periodPhrase = 'this month', expected = null, onViewMore }: {
+  summary: MonthSummary;
+  monthName: string;
+  /** Shown under the title, like Category budgets ("December 2026"). */
+  periodLabel?: string;
+  periodPhrase?: string;
+  expected?: ExpectedIncome | null;
+  onViewMore?: () => void;
+}) {
   const { theme } = useTheme();
-  const { money, percent, hidden } = usePrivacy();
-  const { income, expenses, savings, savingsRate } = summary;
+  const { reportMoney: money, percent, hidden } = usePrivacy();
+  const { expenses } = summary;
+  const income = expected ? expected.amount : summary.income;
+  const savings = expected ? income - expenses : summary.savings;
+  const savingsRate = expected ? (income > 0 ? savings / income : null) : summary.savingsRate;
   const scale = Math.max(income, expenses, Math.abs(savings), 1);
   const expenseShare = Math.min(expenses / scale, 1);
   const savingsShare = Math.min(Math.max(savings, 0) / scale, 1 - expenseShare);
 
   let observationTitle: string | null = null;
   let observationDetail: string | null = null;
-  if (income > 0 && savings < 0) {
+  if (expected && savings < 0) {
+    observationTitle = `Expenses are above your expected income by ${money(Math.abs(savings), 0)}`;
+  } else if (expected && savingsRate !== null) {
+    observationTitle = `On track to save ${percent(savingsRate)} ${periodPhrase}`;
+  } else if (income > 0 && savings < 0) {
     observationTitle = `Expenses exceeded income by ${money(Math.abs(savings), 0)}`;
     observationDetail = `Review the largest expenses recorded in ${monthName}.`;
   } else if (income > 0 && savingsRate !== null) {
-    observationTitle = `You saved ${percent(savingsRate, 1)} of recorded income`;
-    observationDetail = `${money(savings, 0)} remained after ${money(expenses, 0)} of expenses in ${monthName}.`;
+    observationTitle = `You saved ${percent(savingsRate)} of your income ${periodPhrase}${hidden ? '.' : `, ${savingsPraise(savingsRate)}`}`;
   } else if (expenses > 0) {
     observationTitle = `${money(expenses, 0)} recorded in expenses`;
     observationDetail = `Add income for ${monthName} to see your savings rate.`;
@@ -117,13 +137,22 @@ export function MoneyPulseCard({ summary, monthName }: { summary: MonthSummary; 
 
   return (
     <Card>
-      <CardHeader title={`${monthName} Money Pulse`} />
-      <AppText variant="caption" tone="ink2">Income</AppText>
+      <CardHeader
+        title="Money Pulse"
+        subtitle={periodLabel}
+        action={onViewMore ? <Button label="View more" variant="text" size="compact" onPress={onViewMore} /> : undefined}
+      />
+      <AppText variant="caption" tone="ink2">{expected ? 'Expected income' : 'Income'}</AppText>
       <AppText variant="metric" style={styles.pulseIncome}>{money(income, 0)}</AppText>
+      {expected ? (
+        <AppText variant="caption" tone="ink2">{expected.date ? `Due ${formatShortDate(expected.date)}` : 'Based on last month'}</AppText>
+      ) : null}
       <AppText variant="caption" tone="ink2" style={styles.pulseLabel}>Where it went</AppText>
       {/* While amounts are hidden the split is drawn as two equal neutral segments. */}
       <View style={[styles.pulseTrack, { backgroundColor: theme.surface2 }]}>
         <View style={[styles.pulseSegment, { flex: hidden ? 1 : expenseShare, backgroundColor: hidden ? theme.surface3 : theme.expense }]} />
+        {/* One rounded bar; a thin line in the card colour marks where expenses end (owner, 5 Dec 2026). */}
+        {hidden || (expenseShare > 0 && savingsShare > 0) ? <View style={[styles.pulseDivider, { backgroundColor: theme.surface }]} /> : null}
         <View style={[styles.pulseSegment, { flex: hidden ? 1 : savingsShare, backgroundColor: hidden ? theme.surface3 : theme.info }]} />
         <View style={{ flex: hidden ? 0 : Math.max(1 - expenseShare - savingsShare, 0) }} />
       </View>
@@ -137,7 +166,6 @@ export function MoneyPulseCard({ summary, monthName }: { summary: MonthSummary; 
           <View style={[styles.legendDot, { backgroundColor: theme.info }]} />
           <AppText variant="caption" tone="ink2">Savings</AppText>
           <AppText variant="amountSmall" tone={savings < 0 && !hidden ? 'expense' : 'ink'}>{savings < 0 && !hidden ? '-' : ''}{money(savings, 0)}</AppText>
-          {savingsRate !== null ? <AppText variant="caption" tone="ink3">{percent(savingsRate, 1)}</AppText> : null}
         </View>
       </View>
       {observationTitle ? (
@@ -152,7 +180,7 @@ export function MoneyPulseCard({ summary, monthName }: { summary: MonthSummary; 
 
 export function CategoryBudgetsCard({ rows, periodLabel, onManage }: { rows: CategoryBudgetRow[]; periodLabel: string; onManage: () => void }) {
   const { theme } = useTheme();
-  const { money, percent } = usePrivacy();
+  const { reportMoney: money, percent } = usePrivacy();
   const spent = rows.reduce((total, row) => total + row.spent, 0);
   const budget = rows.reduce((total, row) => total + row.budget, 0);
   const shown = rows.slice(0, 5);
@@ -199,7 +227,7 @@ export function CategoryBudgetsCard({ rows, periodLabel, onManage }: { rows: Cat
 }
 
 export function SpendingBreakdownCard({ rows, periodLabel, onViewMore, onAdd }: { rows: SpendingBreakdownRow[]; periodLabel: string; onViewMore: () => void; onAdd: () => void }) {
-  const { money, percent } = usePrivacy();
+  const { reportMoney: money, percent } = usePrivacy();
   const total = rows.reduce((sum, row) => sum + row.amount, 0);
   // The five largest categories and everything else grouped as Others, as on the web.
   const grouped = rows.length > 6
@@ -208,7 +236,7 @@ export function SpendingBreakdownCard({ rows, periodLabel, onViewMore, onAdd }: 
 
   return (
     <Card>
-      <CardHeader title="Spending breakdown" subtitle={`${periodLabel} expenses by category`} action={<Button label="View more" variant="text" size="compact" onPress={onViewMore} />} />
+      <CardHeader title="Spending" subtitle={periodLabel} action={<Button label="View more" variant="text" size="compact" onPress={onViewMore} />} />
       {grouped.length ? (
         <View style={styles.breakdown}>
           <DonutChart data={grouped} total={total} periodLabel={periodLabel} />
@@ -259,6 +287,7 @@ const styles = StyleSheet.create({
   },
   headlineLabelRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
   },
@@ -273,15 +302,6 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     gap: spacing.sm,
   },
-  headlineTotals: {
-    marginTop: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  headlineTotalsText: {
-    flexShrink: 1,
-  },
   pulseIncome: {
     marginTop: 2,
   },
@@ -294,11 +314,13 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
     overflow: 'hidden',
-    gap: 2,
   },
   pulseSegment: {
     height: '100%',
-    borderRadius: 5,
+  },
+  pulseDivider: {
+    width: 2,
+    height: '100%',
   },
   legend: {
     flexDirection: 'row',

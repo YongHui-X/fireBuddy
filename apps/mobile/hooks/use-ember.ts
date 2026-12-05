@@ -1,3 +1,4 @@
+import { withMobileCpfBalances } from '@/lib/plan-inputs';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   buildPersonalSnapshot,
@@ -5,6 +6,7 @@ import {
   findMissingRecords,
   getDeviceDateKey,
   createConversation,
+  doudouStartersForCountry,
   MaskingSession,
   MAX_MASKED_CONTEXT_CHARS,
   parseStoredConversations,
@@ -15,7 +17,6 @@ import {
   sectionsWithRecords,
   selectSnapshotSectionsForTurn,
   withCpfProjection,
-  withWealthCpfBalances,
   latestSnapshotByPosition,
   type ChatConversation,
   type RagAnswerMode,
@@ -26,13 +27,16 @@ import {
   type RagDataEvidence,
   type RecordPresence,
   type SnapshotSection,
+  isOwnCategoryName,
 } from '@firebuddy/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAiPreference } from '@/lib/ai-preference';
 import { useFireBuddy } from '@/lib/fire-buddy-store';
-import { useRegion } from '@/lib/user-profile';
+import { useRegion, useUserProfile } from '@/lib/user-profile';
 import { EmberRequestError, getEmberAvailability, MAX_EMBER_QUESTION_LENGTH, streamEmber } from '@/lib/ember-api';
+import { cashWalletIds, selectMobileWealth, withoutBlankCashWallets } from '@/lib/wealth-display';
+import { withMobileSalaryAssumptions } from '@/lib/salary-plan';
 
 /** Every saved DouDou chat on this phone. Kept apart from the demo dataset keys: a data reset keeps chats. */
 export const EMBER_CONVERSATIONS_KEY = 'firebuddy_mobile_ember_conversations_v1';
@@ -59,16 +63,6 @@ export interface EmberMessage {
 
 export type EmberConversation = ChatConversation<EmberMessage>;
 
-
-/** Guided openers, the same questions the web Ember route offers on an empty transcript. */
-export const EMBER_STARTERS = [
-  { title: 'Review my spending', description: 'Summarise this month and identify the largest categories.', question: 'How much have I spent this month, and which categories are highest?' },
-  { title: 'Check my FIRE timeline', description: 'Explain the projection from your saved FireBuddy assumptions.', question: 'How long more to FIRE based on my current FireBuddy data?' },
-  { title: 'Understand CPF rates', description: 'How contribution rates work and what changes by age.', question: 'What are the CPF contribution rates for 2026, and how do they vary by age?' },
-  { title: 'Compare retirement sums', description: 'The role of the Basic, Full and Enhanced Retirement Sums.', question: 'How do the Basic, Full, and Enhanced Retirement Sums differ?' },
-  { title: 'Review Savings Bonds', description: 'How Singapore Savings Bonds work and what to compare.', question: 'How do Singapore Savings Bonds work, and what should I understand before applying?' },
-  { title: 'Size my emergency fund', description: 'Compare your reserves with MoneySense guidance.', question: 'Is my emergency fund large enough compared with MoneySense guidance?' },
-] as const;
 
 function newId() {
   return `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
@@ -97,6 +91,8 @@ export function useEmber() {
   const { enabled: aiEnabled } = useAiPreference();
   const store = useFireBuddy();
   const region = useRegion();
+  const starters = doudouStartersForCountry(region.country);
+  const { nickname } = useUserProfile();
   const availability = useMemo(() => getEmberAvailability(), []);
   const aiOff = !aiEnabled;
 
@@ -107,6 +103,7 @@ export function useEmber() {
     wealth: store.balancePositions.length > 0,
     firePlan: store.retirementPlan !== null,
     budgets: store.categories.some((category) => category.categoryType === 'expense' && Number(category.monthlyBudget) > 0),
+    emergencyFund: store.balancePositions.some((position) => position.positionKind === 'asset' && !position.isArchived && position.isEmergencyFund),
   }), [store.transactions, store.balancePositions, store.retirementPlan, store.categories]);
 
   /**
@@ -120,7 +117,8 @@ export function useEmber() {
     const session = new MaskingSession({
       accounts: store.accounts.map((account) => account.name),
       positions: store.balancePositions.map((position) => position.name),
-      customCategories: store.categories.filter((category) => !category.isDefault).map((category) => category.name),
+      customCategories: store.categories.filter(isOwnCategoryName).map((category) => category.name),
+      nickname, // Never sent; masked in case the person types their own name.
     }, { wholeDollars: true, currency: region.currency }); // Whole units in the user's currency, matching Home, Categories and Insights.
     const request: RagChatRequest = {
       question: session.scrubQuestion(question),
@@ -137,19 +135,22 @@ export function useEmber() {
       const snapshot = buildPersonalSnapshot({
         transactions: store.transactions,
         categories: store.categories,
-        positions: [...store.balancePositions],
+        positions: withoutBlankCashWallets(store.balancePositions, store.balanceSnapshots, store.accounts, getDeviceDateKey()),
         snapshots: [...store.balanceSnapshots],
         contributions: store.contributions,
         // The same plan the FIRE Planner runs: outside Singapore a stored CPF payout never counts, and in
         // Singapore the payout is projected or estimated on the phone (PRD 6.6.1, 18 and 24). Only the
         // resulting aggregates are sent, never pay, balances or labels.
         retirementPlan: store.retirementPlan && !region.isSingapore
-          ? { ...store.retirementPlan, cpfPlan: 'unknown', cpfMonthlyPayout: 0 }
-          : store.retirementPlan && withCpfProjection(withWealthCpfBalances(store.retirementPlan, store.balancePositions, latestSnapshotByPosition(store.balanceSnapshots, getDeviceDateKey()), getDeviceDateKey()), getDeviceDateKey()),
+          ? { ...withMobileSalaryAssumptions(store.retirementPlan), cpfPlan: 'unknown', cpfMonthlyPayout: 0 }
+          : store.retirementPlan && withCpfProjection(withMobileCpfBalances(withMobileSalaryAssumptions(store.retirementPlan), store.balancePositions, latestSnapshotByPosition(store.balanceSnapshots, getDeviceDateKey()), getDeviceDateKey()), getDeviceDateKey()),
         essentialCategoryIds: store.essentialCategoryIds,
         // "…and in July": that month's spending goes too, when spending is being sent at all.
         extraSpendingMonths: usedSections.includes('spending') ? requestedSpendingMonths(request.question, getDeviceDateKey()) : [],
       });
+      // Quote the same net worth shown on Home and Wealth, before section selection and masking.
+      const wealth = selectMobileWealth(store.balancePositions, store.balanceSnapshots, snapshot.effectiveDate, cashWalletIds(store.accounts));
+      snapshot.facts.netWorth = wealth.completeness === 'complete' ? wealth.netWorth.toFixed(2) : null;
       const scoped = scopeSnapshotFacts(snapshot.facts, usedSections);
       const facts = scoped ? session.maskFacts(scoped) : null;
       // An oversized block is dropped rather than truncated, so the answer stays a general answer.
@@ -160,7 +161,7 @@ export function useEmber() {
       }
     }
     return { request, session, usedSections, missing, nothingOnRecord };
-  }, [presence, store.accounts, store.balancePositions, store.categories, store.transactions, store.balanceSnapshots, store.contributions, store.retirementPlan, store.essentialCategoryIds, region.country, region.currency, region.isSingapore]);
+  }, [presence, store.accounts, store.balancePositions, store.categories, store.transactions, store.balanceSnapshots, store.contributions, store.retirementPlan, store.essentialCategoryIds, region.country, region.currency, region.isSingapore, nickname]);
   const busy = messages.some((message) => message.status === 'pending' || message.status === 'streaming');
 
   // Load saved chats, turning an earlier build's single transcript into the first one. The newest
@@ -332,10 +333,10 @@ ${describeMissingRecords(missing, true)}` : answer;
   }, [conversations, active.id]);
 
   const asked = useMemo(() => new Set(messages.filter((message) => message.role === 'user').map((message) => message.content.toLowerCase())), [messages]);
-  const followUps = useMemo(() => EMBER_STARTERS.filter((starter) => !asked.has(starter.question.toLowerCase())).slice(0, 3), [asked]);
+  const followUps = useMemo(() => starters.filter((starter) => !asked.has(starter.question.toLowerCase())).slice(0, 3), [asked, starters]);
 
   return {
-    messages, hydrated, busy, draft, setDraft, send, retry, availability, followUps, starters: EMBER_STARTERS, aiOff,
+    messages, hydrated, busy, draft, setDraft, send, retry, availability, followUps, starters, aiOff,
     conversations, activeId: active.id, newChat, openChat, deleteChat,
   };
 }

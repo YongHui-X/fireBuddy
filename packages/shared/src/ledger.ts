@@ -1,4 +1,5 @@
-import type { Category, Transaction, TransactionType } from './types';
+import type { Account, Category, Transaction, TransactionType } from './types';
+import { isValidDateKey, occurrenceDate, type RecurringRule } from './recurring';
 
 /** Positive for income, negative for expenses. */
 export function signedAmount(transaction: Pick<Transaction, 'amount' | 'transactionType'>) {
@@ -32,12 +33,21 @@ export interface MonthSummary {
 
 /** Income, spending and savings for one YYYY-MM month, following the web Money Pulse formula. */
 export function getMonthSummary(items: readonly Transaction[], monthKey: string): MonthSummary {
+  return summarise(items, (transaction) => isInMonth(transaction, monthKey));
+}
+
+/** The same summary for inclusive YYYY-MM-DD bounds, such as Insights' year so far. */
+export function getPeriodSummary(items: readonly Transaction[], startDate: string, endDate: string): MonthSummary {
+  return summarise(items, (transaction) => transaction.date.slice(0, 10) >= startDate && transaction.date.slice(0, 10) <= endDate);
+}
+
+function summarise(items: readonly Transaction[], include: (transaction: Transaction) => boolean): MonthSummary {
   let income = 0;
   let expenses = 0;
   let transactionCount = 0;
 
   for (const transaction of items) {
-    if (!isInMonth(transaction, monthKey)) continue;
+    if (!include(transaction)) continue;
     transactionCount += 1;
     const magnitude = transactionMagnitude(transaction);
     if (transaction.transactionType === 'income') {
@@ -251,4 +261,78 @@ export function getTransactionMonthOptions(items: readonly Pick<Transaction, 'da
     if (/^\d{4}-\d{2}$/.test(month)) months.add(month);
   }
   return [...months].sort((left, right) => right.localeCompare(left));
+}
+
+export interface AccountSpendingRow {
+  account: Account;
+  amount: number;
+  count: number;
+  /** Fraction of the range's expenses that have an account. */
+  share: number;
+}
+
+/**
+ * Expenses paid from each account (cards, banks, cash, e-wallets), most used first (PRD 5.2 item 7), so a month
+ * reads "Citi card S$400, DBS S$200". Archived accounts count when used in the range; accounts
+ * with no spending are left out.
+ */
+export function summariseSpendingByAccount(items: readonly Transaction[], accounts: readonly Account[]): AccountSpendingRow[] {
+  const byId = new Map(accounts.map((item) => [item.id, item]));
+  const totals = new Map<string, { amount: number; count: number }>();
+  let total = 0;
+  for (const transaction of items) {
+    if (transaction.transactionType !== 'expense' || !transaction.accountId || !byId.has(transaction.accountId)) continue;
+    const magnitude = transactionMagnitude(transaction);
+    const row = totals.get(transaction.accountId) ?? { amount: 0, count: 0 };
+    totals.set(transaction.accountId, { amount: row.amount + magnitude, count: row.count + 1 });
+    total += magnitude;
+  }
+  return [...totals.entries()]
+    .map(([id, row]) => ({ account: byId.get(id)!, ...row, share: total > 0 ? row.amount / total : 0 }))
+    .sort((left, right) => right.amount - left.amount || right.count - left.count);
+}
+
+export interface ExpectedIncome {
+  amount: number;
+  /** Earliest date a recurring income is still due this month; null when based on last month. */
+  date: string | null;
+  source: 'recurring' | 'last_month';
+}
+
+function previousMonthKey(monthKey: string) {
+  const [year, month] = monthKey.split('-').map(Number);
+  return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+}
+
+/**
+ * Income a month can still expect before any has been recorded (owner, 5 Dec 2026), so Home's
+ * Money Pulse can show "On track to save" before payday. Recurring income rules still due later in
+ * the month come first; otherwise last month's income is used. Null once income is recorded, or
+ * when there is nothing to go on.
+ */
+export function expectedMonthIncome(
+  items: readonly Transaction[],
+  rules: readonly RecurringRule[],
+  monthKey: string,
+  today: string,
+): ExpectedIncome | null {
+  if (getMonthSummary(items, monthKey).income > 0) return null;
+
+  let amount = 0;
+  let date: string | null = null;
+  for (const rule of rules) {
+    if (rule.paused || rule.template.transactionType !== 'income' || !isValidDateKey(rule.startDate)) continue;
+    const value = Math.abs(Number(rule.template.amount)) || 0;
+    for (let index = Math.max(0, rule.nextIndex), steps = 0; steps < 60; index += 1, steps += 1) {
+      const due = occurrenceDate(rule.startDate, rule.frequency, index);
+      if (due.slice(0, 7) > monthKey || (rule.endDate && due > rule.endDate)) break;
+      if (due.slice(0, 7) !== monthKey || due <= today) continue;
+      amount += value;
+      if (!date || due < date) date = due;
+    }
+  }
+  if (amount > 0) return { amount, date, source: 'recurring' };
+
+  const lastMonth = getMonthSummary(items, previousMonthKey(monthKey)).income;
+  return lastMonth > 0 ? { amount: lastMonth, date: null, source: 'last_month' } : null;
 }

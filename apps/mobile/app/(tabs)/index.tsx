@@ -10,10 +10,9 @@ import { CategoryBudgetsCard, MoneyPulseCard, NetWorthHeadline, RecentTransactio
 import { QuickActions } from '@/components/home/QuickActions';
 import { TransactionDetailsSheet } from '@/components/transactions/TransactionDetailsSheet';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { Chip } from '@/components/ui/Chip';
 import { PageToolbar } from '@/components/ui/PageToolbar';
 import { useDailyTip } from '@/hooks/use-daily-tip';
-import { useCategoryBudgets, useCurrentMonth, useMonthSummary, useRecentTransactions, useSpendingBreakdown } from '@/hooks/use-ledger';
+import { useCategoryBudgets, useCurrentMonth, useExpectedIncome, useMonthSummary, useRecentTransactions, useSpendingBreakdown } from '@/hooks/use-ledger';
 import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { useTheme } from '@/lib/theme';
 import { useUserProfile } from '@/lib/user-profile';
@@ -21,13 +20,14 @@ import { useUserProfile } from '@/lib/user-profile';
 /** Home: a navy hero holding the greeting, net worth headline and shortcuts, then this month's detail on the canvas. Retirement progress lives in the planner. */
 export default function HomeScreen() {
   const router = useRouter();
-  const { deleteTransaction, notify, isFreshDataset } = useFireBuddy();
+  const { deleteTransaction, notify } = useFireBuddy();
   const { theme } = useTheme();
   const { nickname } = useUserProfile();
   const dailyTip = useDailyTip();
   const month = useCurrentMonth();
   const monthName = formatMonthName(month);
   const summary = useMonthSummary(month);
+  const expectedIncome = useExpectedIncome(month);
   const budgets = useCategoryBudgets(month);
   const breakdown = useSpendingBreakdown(month);
   const recent = useRecentTransactions(5);
@@ -47,8 +47,6 @@ export default function HomeScreen() {
             tone="hero"
             title={formatGreeting(nickname)}
             description={`Your finances for ${monthName}.`}
-            // Development builds start on sample figures; say so until the tester chooses Start fresh.
-            metadata={__DEV__ && !isFreshDataset ? <Chip label="Sample data · Start fresh in Profile" tone="heroNeutral" /> : undefined}
             trailing={<HomeActions />}
             style={styles.toolbar}
           />
@@ -58,7 +56,13 @@ export default function HomeScreen() {
       )}
     >
       {dailyTip.tip ? <DailyTipCard tip={dailyTip.tip} onDismiss={dailyTip.dismiss} onTurnOff={dailyTip.turnOff} /> : null}
-      <MoneyPulseCard summary={summary} monthName={monthName} />
+      <MoneyPulseCard
+        summary={summary}
+        monthName={monthName}
+        periodLabel={formatMonthLabel(month)}
+        expected={expectedIncome}
+        onViewMore={() => router.push({ pathname: '/insights', params: { month } })}
+      />
       <CategoryBudgetsCard rows={budgets} periodLabel={formatMonthLabel(month)} onManage={() => router.navigate('/categories')} />
       <SpendingBreakdownCard
         rows={breakdown}
