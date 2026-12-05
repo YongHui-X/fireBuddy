@@ -1,4 +1,4 @@
-import { accountTypeLabel, formatLongDate, type Transaction } from '@firebuddy/shared';
+import { effectiveCurrencyRate, accountTypeLabel, formatLongDate, type Transaction } from '@firebuddy/shared';
 import { Pencil, Trash2 } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 
@@ -24,7 +24,7 @@ export interface TransactionDetailsSheetProps {
 export function TransactionDetailsSheet({ transaction, onClose, onEdit, onDelete }: TransactionDetailsSheetProps) {
   const { theme } = useTheme();
   const { getCategoryById, getAccountById, tags } = useFireBuddy();
-  const { money } = usePrivacy();
+  const { money, currency, originalMoney, hidden } = usePrivacy();
   const category = transaction ? getCategoryById(transaction.categoryId) : undefined;
   const account = transaction ? getAccountById(transaction.accountId) : undefined;
   const isIncome = transaction?.transactionType === 'income';
@@ -55,6 +55,9 @@ export function TransactionDetailsSheet({ transaction, onClose, onEdit, onDelete
             {isIncome ? '+' : '-'} {money(transaction.amount)}
           </AppText>
           <View style={[styles.list, { borderTopColor: theme.line }]}>
+            <DetailRow label="Account amount" value={`${money(transaction.amount)} (${currency})`} />
+            {transaction.originalCurrency && transaction.originalAmount ? <DetailRow label="Original amount" value={`${originalMoney(transaction.originalAmount, transaction.originalCurrency)} (${transaction.originalCurrency})`} /> : null}
+            {transaction.originalCurrency && transaction.originalAmount && !hidden ? <DetailRow label="Effective rate" value={`1 ${transaction.originalCurrency} = ${effectiveCurrencyRate(transaction.amount, transaction.originalAmount)} ${currency}`} /> : null}
             <DetailRow label="Date" value={formatLongDate(transaction.date)} />
             <DetailRow label="Category" value={category?.name ?? 'Uncategorised'} />
             <DetailRow label="Account" value={account ? `${account.name} · ${accountTypeLabel(account.type)}` : 'Account'} />

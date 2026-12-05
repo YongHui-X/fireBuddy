@@ -12,8 +12,8 @@ export interface AmountTextProps extends Omit<AppTextProps, 'children' | 'tone'>
   signed?: boolean;
 }
 
-/** Signed SGD figure coloured by direction: income green, expense red, tabular numerals. */
-export function AmountText({ amount, transactionType, digits = 2, signed = true, variant = 'amount', ...rest }: AmountTextProps) {
+/** Signed account currency figure coloured by direction: income green, expense red, tabular numerals. */
+export function AmountText({ amount, transactionType, digits, signed = true, variant = 'amount', ...rest }: AmountTextProps) {
   const { money } = usePrivacy();
   const prefix = signed ? `${transactionType === 'income' ? '+' : '-'} ` : '';
   return (

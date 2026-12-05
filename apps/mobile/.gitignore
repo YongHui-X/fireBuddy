@@ -41,3 +41,9 @@ app-example
 # generated native folders
 /ios
 /android
+
+# downloaded Play release bundles
+/release/*.aab
+
+# Real exports used to check the importer; personal data, never commit
+local-fixtures/

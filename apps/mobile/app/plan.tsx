@@ -25,7 +25,7 @@ import { useTheme } from '@/lib/theme';
 export default function PlanScreen() {
   const router = useRouter();
   const { theme } = useTheme();
-  const { money, percent } = usePrivacy();
+  const { reportMoney: money, percent } = usePrivacy();
   const { categories, transactions, essentialCategoryIds, setEssentialCategoryIds, notify } = useFireBuddy();
   // Null means "no unsaved edits", so a reset elsewhere shows through until the person touches the list.
   const [edited, setEdited] = useState<string[] | null>(null);

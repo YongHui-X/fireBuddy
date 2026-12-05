@@ -1,5 +1,5 @@
 import { ChevronDown, type LucideIcon } from 'lucide-react-native';
-import { forwardRef, type ReactNode } from 'react';
+import { forwardRef, type ComponentRef, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
 import { fonts, layout, radii, spacing } from '@/constants/tokens';
@@ -51,7 +51,7 @@ export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
 }
 
 /** Standard 48px text input with the 16px font that keeps iOS from zooming on focus. */
-export const TextField = forwardRef<TextInput, TextFieldProps>(function TextField({ label, optional, help, info, error, style, ...rest }, ref) {
+export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldProps>(function TextField({ label, optional, help, info, error, style, ...rest }, ref) {
   const { theme } = useTheme();
   return (
     <FieldFrame label={label} optional={optional} help={help} info={info} error={error} style={style}>

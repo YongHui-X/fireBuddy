@@ -1,15 +1,17 @@
+import { withMobileCpfBalances } from '@/lib/plan-inputs';
 import {
   buildActualPath,
   calculateRetirement,
   calendarMonth,
   eligibleAssetTotal,
+  retirementAssetBreakdown,
   getDeviceDateKey,
   latestSnapshotByPosition,
   monthIndex,
+  planningAssetTotal,
   fireTodaysMoney,
   employeeCpfNow,
   withCpfProjection,
-  withWealthCpfBalances,
   type FireCalculationResult,
   type RetirementCashFlow,
   type RetirementPlan,
@@ -18,6 +20,7 @@ import { useMemo } from 'react';
 
 import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { useRegion } from '@/lib/user-profile';
+import { withMobileSalaryAssumptions } from '@/lib/salary-plan';
 
 /** Overrides the temporary scenario sheet can apply without saving the plan. */
 export type PlanOverrides = Partial<Pick<RetirementPlan, 'retirementMonth' | 'monthlyContribution' | 'monthlySpending' | 'beforeReturn' | 'afterReturn' | 'inflation'>>;
@@ -87,21 +90,27 @@ export function useFireProjection(overrides?: PlanOverrides) {
     // CPF values on disk, but they never count while the app is in general mode.
     // An estimated CPF LIFE payout follows the plan's (or the scenario's) birth year, inflation and
     // retirement month: from CPF balances (PRD 6.6.1, 24) or the retirement sum (18). A non-resident has no CPF (22).
-    const merged = retirementPlan ? { ...retirementPlan, ...parsed } : null;
+    const merged = retirementPlan ? withMobileSalaryAssumptions({ ...retirementPlan, ...parsed }) : null;
     const latest = latestSnapshotByPosition(snapshots, today);
     // CPF balances read from Wealth follow its latest values (PRD 6.6.1, 29).
-    const plan = merged ? (isSingapore ? withCpfProjection(withWealthCpfBalances(merged, positions, latest, today), today) : { ...merged, cpfPlan: 'unknown' as const, cpfMonthlyPayout: 0, cpfEstimate: undefined }) : null;
-    const startingAssets = plan ? eligibleAssetTotal(positions, latest, plan.assetIds) : null;
+    const plan = merged ? (isSingapore ? withCpfProjection(withMobileCpfBalances(merged, positions, latest, today), today) : { ...merged, cpfPlan: 'unknown' as const, cpfMonthlyPayout: 0, cpfEstimate: undefined }) : null;
+    const breakdown = plan && !plan.portfolioOverride ? retirementAssetBreakdown(positions, latest, plan.assetIds, plan.birthMonth, today) : null;
+    const startingAssets = plan ? (plan.portfolioOverride ? eligibleAssetTotal(positions, latest, plan.assetIds) : (breakdown?.spendable ?? 0) + planningAssetTotal(plan)) : null;
+    const scheduledPlan = plan ? { ...plan, deferredAssets: breakdown?.deferredAssets ?? [] } : null;
     let result: FireCalculationResult;
     try {
-      result = calculateRetirement(plan, startingAssets, today);
+      result = calculateRetirement(scheduledPlan, startingAssets, today);
     } catch {
       result = calculateRetirement(null, startingAssets, today);
       result.warnings.push({ code: 'calculation_failed', message: 'The projection could not be verified. Review the plan inputs.' });
     }
-    if (plan && !parsed && !plan.portfolioOverride) result.actualPath = buildActualPath(positions, snapshots, plan.assetIds, today);
+    if (plan && !parsed && !plan.portfolioOverride) {
+      const accessMonths = new Map(positions.flatMap((item) => item.retirementAccount
+        ? [[item.id, `${Number(plan.birthMonth.slice(0, 4)) + item.retirementAccount.accessAge}-${plan.birthMonth.slice(5, 7)}`] as const] : []));
+      result.actualPath = buildActualPath(positions, snapshots, plan.assetIds, today, accessMonths);
+    }
     return {
-      plan,
+      plan: scheduledPlan,
       result,
       startingAssets,
       ready: Boolean(plan) && result.fundingStatus !== 'review_required',
@@ -112,7 +121,7 @@ export function useFireProjection(overrides?: PlanOverrides) {
 
 /**
  * Pay facts for the planner's "What to do" card (PRD 6.6.1, 23): the share of take-home pay
- * invested, and what investing 10% more of gross pay (bonus spread over the year) does to the
+ * invested, and what investing 10% more of take-home pay does to the
  * earliest date the person could stop working. Null without pay. Take-home is gross pay minus the
  * person's own CPF; outside Singapore it is the gross figure as typed.
  */
@@ -123,7 +132,8 @@ export function usePayInsight(projection: Pick<ReturnType<typeof useFireProjecti
     if (!ready || !plan?.pay || !(plan.pay.grossMonthly > 0)) return null;
     // CPF comes off pay only in Singapore, and never for a non-resident (inside employeeCpfNow).
     const takeHome = plan.pay.grossMonthly - (isSingapore ? employeeCpfNow(plan, today) : 0);
-    const extra = Math.round((plan.pay.grossMonthly * (12 + plan.pay.bonusMonths)) / 12 * 0.1);
+    // 10% of the take-home figure the Income outlook shows, so the two cards agree.
+    const extra = Math.round(Math.max(0, takeHome) * 0.1);
     let more: FireCalculationResult | null = null;
     try {
       more = calculateRetirement({ ...plan, monthlyContribution: plan.monthlyContribution + extra }, startingAssets, today);

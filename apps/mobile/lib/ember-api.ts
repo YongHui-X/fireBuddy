@@ -24,6 +24,7 @@ import { getAccessToken, refreshAccessToken } from '@/lib/supabase';
 
 export const MAX_EMBER_HISTORY_MESSAGES = 6;
 export const MAX_EMBER_QUESTION_LENGTH = 2000;
+const DOUDOU_RATE_LIMIT_MESSAGE = "You've reached the maximum number of DouDou questions for now. Please try again in about a minute.";
 
 /** Kept under its old name so the hook and screen need no new import. */
 export { ApiError as EmberRequestError };
@@ -54,7 +55,7 @@ export async function askEmber(input: RagChatRequest, signal?: AbortSignal): Pro
   }, 60000); // Searching sources and writing an answer can take a while, so allow a full minute.
   if (!response.ok) {
     if (response.status === 401) throw new ApiError('DouDou lost its connection. Turn DouDou off and on again in Profile.', 401, false);
-    if (response.status === 429) throw new ApiError('DouDou is busy right now. Wait a moment and try again.', 429, true);
+    if (response.status === 429) throw new ApiError(DOUDOU_RATE_LIMIT_MESSAGE, 429, true);
     throw await readApiError(response, `DouDou could not answer (HTTP ${response.status}).`);
   }
   return (await response.json()) as RagChatResponse;
@@ -114,7 +115,7 @@ export async function streamEmber(input: RagChatRequest, handlers: EmberStreamHa
     }
     if (!response.ok) {
       if (response.status === 401) throw new ApiError('DouDou lost its connection. Turn DouDou off and on again in Profile.', 401, false);
-      if (response.status === 429) throw new ApiError('DouDou is busy right now. Wait a moment and try again.', 429, true);
+      if (response.status === 429) throw new ApiError(DOUDOU_RATE_LIMIT_MESSAGE, 429, true);
       throw await readApiError(response as unknown as Response, `DouDou could not answer (HTTP ${response.status}).`);
     }
     const reader = response.body?.getReader();

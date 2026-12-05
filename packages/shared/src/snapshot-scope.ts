@@ -14,7 +14,7 @@ export const SNAPSHOT_SECTION_KEYS: Record<SnapshotSection, readonly string[]> =
   spending: ['spending'],
   cashflow: ['monthlyPulse'],
   netWorth: ['netWorth', 'liabilityTotal', 'assetTotal', 'investableAssets', 'monthlyDebtService', 'debtToIncome'],
-  emergency: ['emergencyRunwayMonths', 'averageMonthlyEssentialSpending', 'derived'],
+  emergency: ['emergencyRunwayMonths', 'emergencyFundMarked', 'averageMonthlyEssentialSpending', 'derived'],
   fire: ['fire', 'warningCodes'],
 };
 
@@ -57,6 +57,9 @@ const FOLLOW_UP_CUE = /^\s*(and|also|what about|how about|same|compared?( with| 
 /** Words that point back at the conversation: "Which category is largest?", "And the month before?". */
 const REFERENCE_CUE = /\b(it|that|those|these|them|largest|biggest|smallest|highest|lowest|(the )?month before|last month|previous month|this month)\b/i;
 const MAX_FOLLOW_UP_WORDS = 8;
+/** A format request can be longer than a short follow-up while still naming only two spending periods. */
+const MAX_COMPARISON_FORMAT_WORDS = 16;
+const SPENDING_COMPARISON_FORMAT_CUE = /^\s*compare\b[\s\S]*\bthis month\s+(?:vs\.?|versus|against|compared?\s+(?:with|to))\s+(?:last|previous) month\b/i;
 /** How many earlier user turns a follow-up may look back through for a topic. */
 const MAX_TURNS_BACK = 3;
 
@@ -71,12 +74,13 @@ export function selectSnapshotSectionsForTurn(question: string, history: readonl
   const own = selectSnapshotSections(question);
   if (own.length > 0) return own;
   const words = question.trim().split(/\s+/).filter(Boolean).length;
-  if (words === 0 || words > MAX_FOLLOW_UP_WORDS) return own;
-  if (!FOLLOW_UP_CUE.test(question) && !REFERENCE_CUE.test(question)) return own;
+  const comparisonFormat = SPENDING_COMPARISON_FORMAT_CUE.test(question);
+  if (words === 0 || words > (comparisonFormat ? MAX_COMPARISON_FORMAT_WORDS : MAX_FOLLOW_UP_WORDS)) return own;
+  if (!comparisonFormat && !FOLLOW_UP_CUE.test(question) && !REFERENCE_CUE.test(question)) return own;
   const earlier = history.filter((message) => message.role === 'user').slice(-MAX_TURNS_BACK).reverse();
   for (const message of earlier) {
     const sections = selectSnapshotSections(message.content);
-    if (sections.length > 0) return sections;
+    if (sections.length > 0) return comparisonFormat ? sections.filter((section) => section === 'spending') : sections;
   }
   return [];
 }
@@ -130,12 +134,14 @@ export interface RecordPresence {
   firePlan: boolean;
   /** Any expense category with a monthly budget above zero. */
   budgets: boolean;
+  /** Any active asset marked as the emergency fund. Left out means not checked. */
+  emergencyFund?: boolean;
 }
 
-export type MissingRecord = 'expenses' | 'transactions' | 'wealth' | 'firePlan' | 'budgets';
+export type MissingRecord = 'expenses' | 'transactions' | 'wealth' | 'firePlan' | 'budgets' | 'emergencyFund';
 
 /** The record each section is built from; a section with nothing behind it has nothing true to say. */
-const SECTION_NEEDS: Record<SnapshotSection, Exclude<MissingRecord, 'budgets'>> = {
+const SECTION_NEEDS: Record<SnapshotSection, Exclude<MissingRecord, 'budgets' | 'emergencyFund'>> = {
   spending: 'expenses',
   cashflow: 'transactions',
   netWorth: 'wealth',
@@ -157,9 +163,11 @@ export function findMissingRecords(sections: readonly SnapshotSection[], questio
     if (!presence[need]) missing.add(need);
   }
   if (sections.includes('spending') && BUDGET_CUE.test(question) && !presence.budgets) missing.add('budgets');
+  // Wealth exists but nothing is marked: the targets still go, with a note on how to mark one.
+  if (sections.includes('emergency') && presence.wealth && presence.emergencyFund === false) missing.add('emergencyFund');
   // No transactions at all says the same as no expenses; keep the broader one.
   if (missing.has('transactions')) missing.delete('expenses');
-  return (['transactions', 'expenses', 'budgets', 'wealth', 'firePlan'] as const).filter((item) => missing.has(item));
+  return (['transactions', 'expenses', 'budgets', 'wealth', 'emergencyFund', 'firePlan'] as const).filter((item) => missing.has(item));
 }
 
 /** Sections that still have records behind them, so empty ones are never sent. */
@@ -172,6 +180,7 @@ const MISSING_RECORD_COPY: Record<MissingRecord, string> = {
   expenses: "You don't have any recorded expenses yet. Tap + on Home to add one.",
   budgets: "You haven't set any budgets yet. Add one to a category in Budgets.",
   wealth: "You don't have any recorded savings, investments or debts yet. Add them in Wealth.",
+  emergencyFund: "No emergency fund is marked yet. Open a cash account in Wealth and switch on Emergency fund.",
   firePlan: "You haven't set up a FIRE plan yet. Open FIRE Planner to make one.",
 };
 

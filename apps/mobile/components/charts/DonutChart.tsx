@@ -21,7 +21,7 @@ export interface DonutChartProps {
  */
 export function DonutChart({ data, total, size = 200, periodLabel }: DonutChartProps) {
   const { theme } = useTheme();
-  const { money, percent, hidden } = usePrivacy();
+  const { reportMoney: money, percent, hidden } = usePrivacy();
   const [selected, setSelected] = useState<string | null>(null);
   const center = size / 2;
   const outer = size / 2 - 4;

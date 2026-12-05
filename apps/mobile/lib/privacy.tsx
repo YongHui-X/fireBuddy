@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { currencyPrefix, formatMoney, formatSignedMoney } from '@firebuddy/shared';
+import { currencyPrecision, reportingAmount, currencyPrefix, formatCurrencyAmount } from '@firebuddy/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { useFireBuddy } from './fire-buddy-store';
 import { useRegion } from './user-profile';
 
 /** Kept outside the demo dataset keys so resetting the data does not reveal amounts again. */
@@ -23,6 +24,11 @@ interface PrivacyContextValue {
   toggle: () => void;
   /** The user's currency (from the welcome or Profile), for labels such as "Amount (SGD)". */
   currency: string;
+  reportingCurrency: string;
+  reportMoney: (value: number | string, digits?: number) => string;
+  reportSignedMoney: (value: number | string, digits?: number) => string;
+  originalMoney: (value: string, currency: string) => string;
+  reportNotice: string | null;
   /** Drop-in for `formatSGD` in the user's currency that renders the mask while amounts are hidden. */
   money: (value: number | string, digits?: number) => string;
   /** Like `money` but keeps a minus sign below zero, for balances and net worth ("−S$50"). */
@@ -66,11 +72,22 @@ export function PrivacyProvider({ children }: { children: ReactNode }) {
   }, [hidden]);
 
   const { currency } = useRegion();
-  const money = useCallback((value: number | string, digits = 2) => (hidden ? maskedAmount(currency) : formatMoney(value, currency, digits)), [hidden, currency]);
-  const signedMoney = useCallback((value: number | string, digits = 2) => (hidden ? maskedAmount(currency) : formatSignedMoney(value, currency, digits)), [hidden, currency]);
+  const money = useCallback((value: number | string, digits = currencyPrecision(currency)) => (hidden ? maskedAmount(currency) : formatCurrencyAmount(value, currency, digits)), [hidden, currency]);
+  const signedMoney = useCallback((value: number | string, digits = currencyPrecision(currency)) => (hidden ? maskedAmount(currency) : formatCurrencyAmount(value, currency, digits, true)), [hidden, currency]);
+  const { currencySettings } = useFireBuddy();
+  const reportingCurrency = currencySettings?.reportingCurrency ?? currency;
+  const converted = reportingCurrency !== currency;
+  // An extreme manual rate must show an unavailable state rather than crash a report.
+  const convertedValue = useCallback((value: number | string) => {
+    try { return currencySettings ? reportingAmount(value, currencySettings) : value; } catch { return null; }
+  }, [currencySettings]);
+  const reportMoney = useCallback((value: number | string, digits = currencyPrecision(reportingCurrency)) => hidden ? maskedAmount(reportingCurrency) : convertedValue(value) === null ? 'Outside display range' : formatCurrencyAmount(convertedValue(value)!, reportingCurrency, digits), [hidden, reportingCurrency, convertedValue]);
+  const reportSignedMoney = useCallback((value: number | string, digits = currencyPrecision(reportingCurrency)) => hidden ? maskedAmount(reportingCurrency) : convertedValue(value) === null ? 'Outside display range' : formatCurrencyAmount(convertedValue(value)!, reportingCurrency, digits, true), [hidden, reportingCurrency, convertedValue]);
+  const originalMoney = useCallback((value: string, code: string) => hidden ? maskedAmount(code) : formatCurrencyAmount(value, code, currencyPrecision(code)), [hidden]);
+  const reportNotice = converted && currencySettings ? `Summary estimates in ${reportingCurrency}. Balances and transaction entries stay in ${currency}. 1 ${currency} = ${currencySettings.reportingRate} ${reportingCurrency}. Updated ${currencySettings.rateUpdatedAt.slice(0, 10)}. Edit in Profile.` : null;
   const percent = useCallback((ratio: number, digits = 0) => (hidden ? MASKED_PERCENT : `${(ratio * 100).toFixed(digits)}%`), [hidden]);
 
-  const value = useMemo<PrivacyContextValue>(() => ({ hidden, hydrated, toggle, currency, money, signedMoney, percent }), [hidden, hydrated, toggle, currency, money, signedMoney, percent]);
+  const value = useMemo<PrivacyContextValue>(() => ({ hidden, hydrated, toggle, currency, money, signedMoney, percent, reportingCurrency, reportMoney, reportSignedMoney, originalMoney, reportNotice }), [hidden, hydrated, toggle, currency, money, signedMoney, percent, reportingCurrency, reportMoney, reportSignedMoney, originalMoney, reportNotice]);
   return <PrivacyContext.Provider value={value}>{children}</PrivacyContext.Provider>;
 }
 

@@ -48,6 +48,19 @@ export function formatSGD(value: number | string, digits = 2) {
   })}`;
 }
 
+/**
+ * A short amount for tight chart axes: "500k", "1M", "1.2M", "950". The caller adds the currency
+ * symbol and sign. Rounds to at most one decimal and drops a trailing ".0".
+ */
+export function formatCompactNumber(value: number) {
+  const abs = Math.abs(Number.isFinite(value) ? value : 0);
+  const trim = (n: number) => String(Math.round(n * 10) / 10).replace(/\.0$/, '');
+  if (abs >= 999_950_000) return `${trim(abs / 1_000_000_000)}B`;
+  if (abs >= 999_950) return `${trim(abs / 1_000_000)}M`;
+  if (abs >= 999.5) return `${trim(abs / 1000)}k`;
+  return String(Math.round(abs));
+}
+
 /** "+ S$148.30" for income, "- S$8.50" for expenses. */
 export function formatSignedSGD(value: number | string, transactionType: 'income' | 'expense', digits = 2) {
   return `${transactionType === 'income' ? '+' : '-'} ${formatSGD(value, digits)}`;

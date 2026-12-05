@@ -1,6 +1,7 @@
-import { TOUR_STEPS } from '@firebuddy/shared';
-import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, BackHandler, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import type { ComponentRef } from 'react';
+import { TOUR_STEPS, tourStepForRegion } from '@firebuddy/shared';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, BackHandler, Modal, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { Doudou } from '@/components/brand/Doudou';
@@ -9,6 +10,7 @@ import { AppText } from '@/components/ui/Text';
 import { layout, radii, spacing } from '@/constants/tokens';
 import { useReduceMotion } from '@/hooks/use-reduce-motion';
 import { useTheme } from '@/lib/theme';
+import { useRegion } from '@/lib/user-profile';
 
 import { useTour } from './TourProvider';
 
@@ -27,22 +29,24 @@ const BUBBLE_GAP = 14;
 const BUBBLE_GAP_BELOW = 34;
 /** How long the spotlight takes to glide to the next control. */
 const MOVE_MS = 320;
-/** A missing target is retried this many times (100 ms apart) before its step is skipped. */
+/** A missing target is retried this many times (100 ms apart) before the plain bubble remains. */
 const MAX_TRIES = 20;
 
 /**
  * DouDou's spotlight: dims the whole app, leaves a round hole around one control and shows a
- * speech bubble beside it. The dim is one view with a very thick border, so the hole is its
- * transparent middle and can glide between controls on every platform, web included. Touches on
- * the app underneath are swallowed, so tapping the highlighted control does nothing mid-tour.
+ * speech bubble beside it. A native modal keeps the tour above iOS stack screens. The dim is one
+ * view with a thick border, leaving a transparent hole that glides between controls. A step whose
+ * control cannot be measured still shows its explanation and navigation buttons.
  */
 export function TourOverlay() {
   const { stepIndex, next, back, finish, getTarget } = useTour();
   const { theme, shadows } = useTheme();
   const { width, height } = useWindowDimensions();
   const reduceMotion = useReduceMotion();
-  const step = stepIndex === null ? null : TOUR_STEPS[stepIndex] ?? null;
-  const root = useRef<View>(null);
+  const { isSingapore } = useRegion();
+  const baseStep = stepIndex === null ? null : TOUR_STEPS[stepIndex] ?? null;
+  const step = useMemo(() => (baseStep ? tourStepForRegion(baseStep, isSingapore) : null), [baseStep, isSingapore]);
+  const root = useRef<ComponentRef<typeof View>>(null);
   const [measured, setMeasured] = useState<{ stepId: string; rect: Rect; frame: { width: number; height: number } } | null>(null);
   const current = step && measured?.stepId === step.id ? measured : null;
   const rect = current?.rect ?? null;
@@ -59,8 +63,7 @@ export function TourOverlay() {
     let timer: ReturnType<typeof setTimeout>;
     const retry = () => {
       tries += 1;
-      if (tries >= MAX_TRIES) next();
-      else timer = setTimeout(attempt, 100);
+      if (tries < MAX_TRIES) timer = setTimeout(attempt, 100);
     };
     const attempt = () => {
       const node = getTarget(step.targetId);
@@ -98,7 +101,7 @@ export function TourOverlay() {
       clearTimeout(timer);
     };
     // Window size is a dependency so rotation or a resized browser re-measures.
-  }, [step, getTarget, next, width, height]);
+  }, [step, getTarget, width, height]);
 
   // Each new step is read out, because focus stays on the Next button.
   useEffect(() => {
@@ -179,26 +182,31 @@ export function TourOverlay() {
     ? below
       ? { top: rect.y + rect.height + reach + BUBBLE_GAP_BELOW }
       : { bottom: frameHeight - rect.y + reach + BUBBLE_GAP }
-    : null;
+    : { top: Math.max(spacing.xl, frameHeight * 0.34) };
   const caretLeft = rect ? Math.max(layout.gutter + 20, Math.min(frameWidth - layout.gutter - 34, rect.x + rect.width / 2 - 7)) - layout.gutter : 0;
 
   return (
-    <View ref={root} collapsable={false} style={StyleSheet.absoluteFill} onStartShouldSetResponder={() => true} accessibilityViewIsModal>
-      {/* Until the first control is measured the overlay stays clear and only swallows touches, so the screen never goes dark and empty. */}
-      <Animated.View pointerEvents="none" style={[styles.hole, { borderWidth: border, borderColor: theme.backdrop }, holeStyle]} />
-      {rect && bubblePosition ? (
+    <Modal visible transparent onRequestClose={finish}>
+      <View ref={root} collapsable={false} style={styles.root} onStartShouldSetResponder={() => true} accessibilityViewIsModal>
+        {rect ? (
+          <Animated.View pointerEvents="none" style={[styles.hole, { borderWidth: border, borderColor: theme.backdrop }, holeStyle]} />
+        ) : (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.backdrop }]} />
+        )}
         <Animated.View
           key={step.id}
           entering={FadeIn.duration(220)}
           style={[styles.bubble, shadows.lg, bubblePosition, { backgroundColor: theme.surface, borderColor: theme.line }]}
         >
-          <View
-            style={[
-              styles.caret,
-              below ? styles.caretTop : styles.caretBottom,
-              { left: caretLeft, backgroundColor: theme.surface, borderColor: theme.line },
-            ]}
-          />
+          {rect ? (
+            <View
+              style={[
+                styles.caret,
+                below ? styles.caretTop : styles.caretBottom,
+                { left: caretLeft, backgroundColor: theme.surface, borderColor: theme.line },
+              ]}
+            />
+          ) : null}
           <View style={styles.content}>
             <Doudou pose={step.pose} size={56} />
             <View style={styles.copy}>
@@ -215,12 +223,15 @@ export function TourOverlay() {
             </View>
           </View>
         </Animated.View>
-      ) : null}
-    </View>
+      </View>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   hole: {
     position: 'absolute',
   },

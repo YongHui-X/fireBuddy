@@ -43,17 +43,11 @@ export function LegalNotice({ hidden }: { hidden: boolean }) {
         <Doudou pose="hello" size={88} motion="idle" />
         <AppText variant="cardTitle" align="center">We’ve updated our terms</AppText>
         <AppText variant="body" tone="ink2" align="center">
-          {`Our Terms of use and Privacy policy were updated on ${LEGAL_LAST_UPDATED}. Your records still stay on this phone.`}
+          {`Updated on ${LEGAL_LAST_UPDATED}. Your records still stay on this phone.`}
         </AppText>
         <View style={styles.agreements}>
-          <CheckboxRow checked={agreedTerms} onChange={setAgreedTerms} accessibilityLabel="I agree to the updated Terms of use">
-            {'I agree to the updated '}
-            <AppText variant="bodyMedium" tone="accentText" accessibilityRole="link" onPress={() => read('terms')} suppressHighlighting style={{ textDecorationLine: 'underline' }}>Terms of use</AppText>
-          </CheckboxRow>
-          <CheckboxRow checked={agreedPrivacy} onChange={setAgreedPrivacy} accessibilityLabel="I have read the updated Privacy policy">
-            {"I've read the updated "}
-            <AppText variant="bodyMedium" tone="accentText" accessibilityRole="link" onPress={() => read('privacy')} suppressHighlighting style={{ textDecorationLine: 'underline' }}>Privacy policy</AppText>
-          </CheckboxRow>
+          <CheckboxRow checked={agreedTerms} onChange={setAgreedTerms} accessibilityLabel="I agree to the updated Terms of use" label="I agree to the" linkLabel="Terms of use" onLinkPress={() => read('terms')} />
+          <CheckboxRow checked={agreedPrivacy} onChange={setAgreedPrivacy} accessibilityLabel="I have read the updated Privacy policy" label="I've read the" linkLabel="Privacy policy" onLinkPress={() => read('privacy')} />
         </View>
         <Button label="Continue" variant="primary" block disabled={!agreedTerms || !agreedPrivacy} onPress={acceptLegal} style={styles.continue} />
       </View>

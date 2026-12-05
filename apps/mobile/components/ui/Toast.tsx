@@ -1,22 +1,28 @@
-import { Check, X } from 'lucide-react-native';
+import { AlertTriangle, Check, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { layout, radii, spacing } from '@/constants/tokens';
+import type { ToastTone } from '@/lib/fire-buddy-store';
 import { useTheme } from '@/lib/theme';
 
 import { AppText } from './Text';
 
 export interface ToastProps {
   message: string | null;
+  /** A tick for success, a warning sign for errors, no sign for plain information. */
+  tone?: ToastTone;
   onDismiss: () => void;
   /** Lifts the toast above the tab bar on tab screens. */
   aboveTabBar?: boolean;
 }
 
-/** Forest confirmation pill that rises above the tab bar and dismisses itself after three seconds. */
-export function Toast({ message, onDismiss, aboveTabBar = true }: ToastProps) {
+/**
+ * Pill that rises above the tab bar and dismisses itself after three seconds. Only a success
+ * carries a tick: a failure shows a warning sign, plain information no sign.
+ */
+export function Toast({ message, tone = 'success', onDismiss, aboveTabBar = true }: ToastProps) {
   const { theme, shadows } = useTheme();
   const insets = useSafeAreaInsets();
   const [opacity] = useState(() => new Animated.Value(0));
@@ -35,9 +41,15 @@ export function Toast({ message, onDismiss, aboveTabBar = true }: ToastProps) {
     <Animated.View pointerEvents="box-none" style={[styles.host, { bottom, opacity }]}>
       <View pointerEvents="box-none" style={styles.column}>
         <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={[styles.toast, shadows.lg, { backgroundColor: theme.railBg }]}>
-          <View style={[styles.check, { backgroundColor: theme.primary }]}>
-            <Check size={13} color={theme.onPrimary} strokeWidth={2.6} />
-          </View>
+          {tone === 'success' ? (
+            <View style={[styles.check, { backgroundColor: theme.primary }]}>
+              <Check size={13} color={theme.onPrimary} strokeWidth={2.6} />
+            </View>
+          ) : tone === 'error' ? (
+            <View style={[styles.check, { backgroundColor: theme.dangerFill }]}>
+              <AlertTriangle size={12} color="#ffffff" strokeWidth={2.4} />
+            </View>
+          ) : null}
           <AppText variant="captionMedium" tone="rail" style={styles.message}>{message}</AppText>
           <Pressable accessibilityRole="button" accessibilityLabel="Dismiss notification" hitSlop={8} onPress={onDismiss} style={styles.dismiss}>
             <X size={15} color={theme.railInkMuted} strokeWidth={2.2} />

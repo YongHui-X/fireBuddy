@@ -1,8 +1,8 @@
 import { describeActiveFilters, formatDateLabel, formatMonthLabel, formatShortDate, type ActiveFilterKey, type LedgerFilters, type Transaction } from '@firebuddy/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Copy, Download, Ellipsis, Pencil, Repeat, SlidersHorizontal, Tags, Trash2, Wallet } from 'lucide-react-native';
+import { ArrowRightLeft, Copy, Download, EllipsisVertical, FileUp, Pencil, Repeat, SlidersHorizontal, Tags, Trash2, Wallet } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { SectionList, StyleSheet, View } from 'react-native';
+import { Pressable, SectionList, StyleSheet, View } from 'react-native';
 
 import { HeroBand } from '@/components/layout/HeroBand';
 import { Screen, useScreenInsets } from '@/components/layout/Screen';
@@ -13,7 +13,9 @@ import { TagsSheet } from '@/components/transactions/TagsSheet';
 import { TransactionDetailsSheet } from '@/components/transactions/TransactionDetailsSheet';
 import { TransactionRow } from '@/components/transactions/TransactionRow';
 import { ActionSheet } from '@/components/ui/ActionSheet';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Button } from '@/components/ui/Button';
+import { DateField } from '@/components/ui/DateField';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -22,8 +24,10 @@ import { MonthStepper } from '@/components/ui/MonthStepper';
 import { PageToolbar } from '@/components/ui/PageToolbar';
 import { SearchField } from '@/components/ui/SearchField';
 import { AppText } from '@/components/ui/Text';
+import { SelectField, TextField } from '@/components/ui/TextField';
 import { layout, radii, spacing } from '@/constants/tokens';
-import { useCurrentMonth, useFilteredLedger, useTransactionMonths } from '@/hooks/use-ledger';
+import { transferSideId } from '@/lib/transfers';
+import { isRepayment, isTransfer, useCurrentMonth, useFilteredLedger, useTransactionMonths, type LedgerRepayment, type LedgerTransfer } from '@/hooks/use-ledger';
 import { shareTransactionsCsv } from '@/lib/export-csv';
 import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { usePrivacy } from '@/lib/privacy';
@@ -36,10 +40,10 @@ const emptyFilters: LedgerFilterDraft = { transactionType: null, categoryId: nul
 export default function TransactionsScreen() {
   const router = useRouter();
   const { theme } = useTheme();
-  const { money } = usePrivacy();
+  const { money, reportMoney, currency } = usePrivacy();
   const insets = useScreenInsets();
-  const { q, month: requestedMonth, saved } = useLocalSearchParams<{ q?: string; month?: string; saved?: string }>();
-  const { transactions, categories, accounts, tags, recurringRules, getCategoryById, getAccountById, deleteTransaction, duplicateTransaction, addTag, renameTag, deleteTag, updateRecurringRule, deleteRecurringRule, notify } = useFireBuddy();
+  const { q, month: requestedMonth, saved, from, to } = useLocalSearchParams<{ q?: string; month?: string; saved?: string; from?: string; to?: string }>();
+  const { transactions, categories, accounts, positions, tags, recurringRules, getCategoryById, getAccountById, deleteTransaction, updateCardRepayment, deleteCardRepayment, deleteAccountTransfer, duplicateTransaction, addTag, renameTag, deleteTag, updateRecurringRule, deleteRecurringRule, notify } = useFireBuddy();
   const latestMonth = useCurrentMonth();
   const months = useTransactionMonths();
   const [pickedMonth, setMonth] = useState(latestMonth);
@@ -53,6 +57,17 @@ export default function TransactionsScreen() {
   const [menuFor, setMenuFor] = useState<Transaction | null>(null);
   const [viewing, setViewing] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState<Transaction | null>(null);
+  const [viewingRepayment, setViewingRepayment] = useState<LedgerRepayment | null>(null);
+  const [deletingRepayment, setDeletingRepayment] = useState<LedgerRepayment | null>(null);
+  const [deletingTransfer, setDeletingTransfer] = useState<LedgerTransfer | null>(null);
+  /** An account or Wealth item on one side of a transfer. */
+  const placeName = (id: string) => getAccountById(id)?.name ?? positions.find((item) => item.id === id)?.name ?? 'Deleted item';
+  const [repaymentEditing, setRepaymentEditing] = useState(false);
+  const [repaymentAmount, setRepaymentAmount] = useState('');
+  const [repaymentDate, setRepaymentDate] = useState('');
+  const [repaymentPayer, setRepaymentPayer] = useState('');
+  const [repaymentPayerOpen, setRepaymentPayerOpen] = useState(false);
+  const [repaymentError, setRepaymentError] = useState<string | null>(null);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [recurringOpen, setRecurringOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -67,6 +82,15 @@ export default function TransactionsScreen() {
     setSearch('');
   });
 
+  // Arriving from Insights for a day, week or year: show that date range with no other filters.
+  const isDateKey = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const rangeArrival = isDateKey(from) && isDateKey(to) ? `${from}|${to}|${saved ?? ''}` : null;
+  useResetWhen(rangeArrival, () => {
+    setMonth((to as string).slice(0, 7));
+    setDraft({ ...emptyFilters, startDate: from as string, endDate: to as string });
+    setSearch('');
+  });
+
   const filters = useMemo<LedgerFilters>(() => ({ ...draft, search, monthKey: month }), [draft, search, month]);
   const ledger = useFilteredLedger(filters);
   const customRange = Boolean(draft.startDate || draft.endDate);
@@ -74,10 +98,14 @@ export default function TransactionsScreen() {
   const customRangeLabel = !customRange
     ? undefined
     : draft.startDate && draft.endDate
-      ? `${formatShortDate(draft.startDate)} – ${formatShortDate(draft.endDate)}`
+      ? draft.startDate === draft.endDate ? formatShortDate(draft.startDate) : `${formatShortDate(draft.startDate)} – ${formatShortDate(draft.endDate)}`
       : draft.startDate
         ? `From ${formatShortDate(draft.startDate)}`
         : `Until ${formatShortDate(draft.endDate as string)}`;
+
+  // The sign stays with its amount (a no break space), and long totals such as a year's step down a size.
+  const expensesText = `-\u00a0${reportMoney(ledger.expenses)}`;
+  const incomeText = `+\u00a0${reportMoney(ledger.income)}`;
 
   // One removable chip per active filter, named rather than counted.
   const activeChips = describeActiveFilters(draft, {
@@ -103,17 +131,17 @@ export default function TransactionsScreen() {
       const bounds = customRange
         ? { startDate: draft.startDate ?? undefined, endDate: draft.endDate ?? undefined }
         : { startDate: `${month}-01`, endDate: `${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, '0')}` };
-      const shared = await shareTransactionsCsv(ledger.rows, categories, accounts, tags, {
+      const shared = await shareTransactionsCsv(ledger.rows.filter((item): item is Transaction => !isRepayment(item) && !isTransfer(item)), categories, accounts, tags, {
         ...bounds,
         transactionType: draft.transactionType ?? undefined,
         categoryId: draft.categoryId ?? undefined,
         accountId: draft.accountId ?? undefined,
         tagId: draft.tagId ?? undefined,
         search: search || undefined,
-      });
-      if (!shared) notify('Sharing is not available on this device.');
+      }, ledger.rows.filter(isRepayment), currency, ledger.rows.filter(isTransfer), positions);
+      if (!shared) notify('Sharing is not available on this device.', 'error');
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Unable to export transactions.');
+      notify(error instanceof Error ? error.message : 'Unable to export transactions.', 'error');
     } finally {
       setExporting(false);
     }
@@ -130,18 +158,18 @@ export default function TransactionsScreen() {
           trailing={(
             <View style={styles.toolbarActions}>
               <IconButton icon={Repeat} tone="hero" accessibilityLabel={`Recurring, ${recurringRules.length} set up`} onPress={() => setRecurringOpen(true)} />
-              <IconButton icon={Ellipsis} tone="hero" accessibilityLabel="More actions" onPress={() => setOverflowOpen(true)} />
+              <IconButton icon={EllipsisVertical} tone="hero" accessibilityLabel="More actions" onPress={() => setOverflowOpen(true)} />
             </View>
           )}
         />
         <View style={styles.summary}>
           <View style={[styles.summaryCell, { backgroundColor: theme.heroChipBg }]}>
             <AppText variant="overline" tone="heroMuted">Expenses</AppText>
-            <AppText variant="metric" style={{ color: theme.heroExpenseInk }}>- {money(ledger.expenses)}</AppText>
+            <AppText variant="metric" numberOfLines={1} style={[fitMetric(expensesText), { color: theme.heroExpenseInk }]}>{expensesText}</AppText>
           </View>
           <View style={[styles.summaryCell, { backgroundColor: theme.heroChipBg }]}>
             <AppText variant="overline" tone="heroMuted">Income</AppText>
-            <AppText variant="metric" style={{ color: theme.heroIncomeInk }}>+ {money(ledger.income)}</AppText>
+            <AppText variant="metric" numberOfLines={1} style={[fitMetric(incomeText), { color: theme.heroIncomeInk }]}>{incomeText}</AppText>
           </View>
         </View>
       </HeroBand>
@@ -181,14 +209,28 @@ export default function TransactionsScreen() {
         )}
         renderItem={({ item, index, section }) => (
           <View style={[styles.rowCard, { backgroundColor: theme.surface, borderColor: theme.line }, index === 0 ? styles.rowFirst : null, index === section.data.length - 1 ? styles.rowLast : null]}>
-            <TransactionRow
+            {isTransfer(item) ? <Pressable accessibilityRole="button" accessibilityLabel={`Transfer to ${placeName(transferSideId(item, 'to'))}`} onPress={() => setDeletingTransfer(item)} style={styles.transferRow}>
+              <ArrowRightLeft size={20} color={theme.accentText} />
+              <View style={styles.transferCopy}>
+                <AppText variant="bodySemibold" numberOfLines={1}>Transfer</AppText>
+                <AppText variant="caption" tone="ink2" numberOfLines={1}>{placeName(transferSideId(item, 'from'))} → {placeName(transferSideId(item, 'to'))}</AppText>
+              </View>
+              <AppText variant="amount">{money(item.amount)}</AppText>
+            </Pressable> : isRepayment(item) ? <Pressable accessibilityRole="button" accessibilityLabel={`Repayment to ${getAccountById(item.cardAccountId)?.name ?? 'card'}`} onPress={() => { setViewingRepayment(item); setRepaymentEditing(false); setRepaymentAmount(item.amount); setRepaymentDate(item.date); setRepaymentPayer(item.payingAccountId); setRepaymentError(null); }} style={styles.transferRow}>
+              <ArrowRightLeft size={20} color={theme.accentText} />
+              <View style={styles.transferCopy}>
+                <AppText variant="bodySemibold" numberOfLines={1}>Card repayment</AppText>
+                <AppText variant="caption" tone="ink2" numberOfLines={1}>{getAccountById(item.payingAccountId)?.name ?? 'Account'} → {getAccountById(item.cardAccountId)?.name ?? 'Card'} · Transfer</AppText>
+              </View>
+              <AppText variant="amount">{money(item.amount)}</AppText>
+            </Pressable> : <TransactionRow
               transaction={item}
               category={getCategoryById(item.categoryId)}
               account={getAccountById(item.accountId)}
               onPress={setViewing}
               onMenu={setMenuFor}
               first
-            />
+            />}
           </View>
         )}
         ListEmptyComponent={(
@@ -245,6 +287,7 @@ export default function TransactionsScreen() {
           { label: 'Recurring', detail: recurringRules.length ? `${recurringRules.length} repeating` : 'Salary, rent, subscriptions', icon: Repeat, onSelect: () => setRecurringOpen(true) },
           { label: 'Manage tags', detail: `${tags.length} tag${tags.length === 1 ? '' : 's'}`, icon: Tags, onSelect: () => setTagsOpen(true) },
           { label: 'Export CSV', detail: ledger.rows.length ? `${ledger.rows.length} row${ledger.rows.length === 1 ? '' : 's'} shown` : 'Nothing to export', icon: Download, disabled: exporting || !ledger.rows.length, onSelect: () => void exportCsv() },
+          { label: 'Import from a file', detail: 'Excel, CSV or Money Manager', icon: FileUp, onSelect: () => router.push('/import-transactions') },
           { label: 'Accounts', detail: 'Manage payment accounts', icon: Wallet, onSelect: () => router.push('/accounts') },
         ]}
       />
@@ -274,6 +317,34 @@ export default function TransactionsScreen() {
         onEdit={(transaction) => { setViewing(null); router.push({ pathname: '/add-transaction', params: { id: transaction.id } }); }}
         onDelete={(transaction) => { setViewing(null); setDeleting(transaction); }}
       />
+      <BottomSheet open={Boolean(viewingRepayment)} onClose={() => setViewingRepayment(null)} title={repaymentEditing ? 'Edit repayment' : 'Card repayment'} description="A transfer between accounts. It does not count as income or spending." footer={<View style={styles.transferDetails}>
+        {repaymentEditing ? <>
+          <Button label="Save changes" block onPress={() => {
+            if (!viewingRepayment) return;
+            const error = updateCardRepayment(viewingRepayment.id, repaymentPayer, repaymentAmount, repaymentDate);
+            if (error) return setRepaymentError(error);
+            setViewingRepayment(null); notify('Repayment updated.');
+          }} />
+          <Button label="Cancel" variant="text" block onPress={() => setRepaymentEditing(false)} />
+        </> : <>
+          <Button label="Edit" variant="secondary" block onPress={() => setRepaymentEditing(true)} />
+          <Button label="Delete repayment" variant="danger" block onPress={() => { setDeletingRepayment(viewingRepayment); setViewingRepayment(null); }} />
+        </>}
+      </View>}>
+        {viewingRepayment ? repaymentEditing ? <View style={styles.transferDetails}>
+          {repaymentError ? <AppText variant="bodySmall" tone="danger">{repaymentError}</AppText> : null}
+          <TextField label={`Repayment amount (${currency})`} value={repaymentAmount} onChangeText={(text) => { setRepaymentAmount(text.replace(/[^\d.]/g, '')); setRepaymentError(null); }} keyboardType="decimal-pad" />
+          <DateField label="Date" value={repaymentDate} onChange={setRepaymentDate} maximumDate={new Date()} />
+          <SelectField label="Paying account" value={getAccountById(repaymentPayer)?.name ?? ''} onPress={() => setRepaymentPayerOpen(true)} />
+        </View> : <View style={styles.transferDetails}>
+          <AppText variant="heroFigure">{money(viewingRepayment.amount)}</AppText>
+          <AppText variant="bodySmall">{getAccountById(viewingRepayment.payingAccountId)?.name ?? 'Account'} → {getAccountById(viewingRepayment.cardAccountId)?.name ?? 'Card'}</AppText>
+          <AppText variant="caption" tone="ink2">{formatDateLabel(viewingRepayment.date)}</AppText>
+        </View> : null}
+      </BottomSheet>
+      <ActionSheet open={repaymentPayerOpen} onClose={() => setRepaymentPayerOpen(false)} title="Paying account" actions={accounts.filter((item) => item.type === 'cash' || item.type === 'bank').map((item) => ({ label: item.name, selected: item.id === repaymentPayer, onSelect: () => setRepaymentPayer(item.id) }))} />
+      <ConfirmDialog open={Boolean(deletingTransfer)} title="Delete transfer?" message={deletingTransfer ? `${money(deletingTransfer.amount)} from ${placeName(transferSideId(deletingTransfer, 'from'))} to ${placeName(transferSideId(deletingTransfer, 'to'))} on ${formatDateLabel(deletingTransfer.date)}. Both balances go back.` : ''} confirmLabel="Delete" onCancel={() => setDeletingTransfer(null)} onConfirm={() => { if (deletingTransfer) deleteAccountTransfer(deletingTransfer.id); setDeletingTransfer(null); notify('Transfer deleted.'); }} />
+      <ConfirmDialog open={Boolean(deletingRepayment)} title="Delete repayment?" message="This restores the card debt and paying account balance. The transfer will leave your ledger." confirmLabel="Delete" onCancel={() => setDeletingRepayment(null)} onConfirm={() => { if (deletingRepayment) deleteCardRepayment(deletingRepayment.id); setDeletingRepayment(null); notify('Repayment deleted.'); }} />
       <ConfirmDialog
         open={Boolean(deleting)}
         title="Delete transaction?"
@@ -292,7 +363,16 @@ export default function TransactionsScreen() {
   );
 }
 
+/** A smaller size for long header totals, so the figure fits its half width cell on one line on every platform. */
+function fitMetric(text: string) {
+  if (text.length <= 12) return null;
+  return text.length <= 14 ? { fontSize: 18, lineHeight: 22 } : { fontSize: 15, lineHeight: 20 };
+}
+
 const styles = StyleSheet.create({
+  transferRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 60, paddingVertical: spacing.sm },
+  transferCopy: { flex: 1, minWidth: 0, gap: 2 },
+  transferDetails: { gap: spacing.md },
   toolbarActions: {
     flexDirection: 'row',
     alignItems: 'center',

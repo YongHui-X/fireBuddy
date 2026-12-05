@@ -1,4 +1,5 @@
 import { getDeviceDateKey, planReminders, REMINDER_HOUR } from '@firebuddy/shared';
+import { isRunningInExpoGo } from 'expo';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -20,9 +21,12 @@ const REMINDER_KIND = 'firebuddy-daily-reminder';
 /**
  * Web has no local notifications, and Expo Go (SDK 53+) throws as soon as expo-notifications is
  * imported on Android. The reminder therefore exists only in development and release builds, and
- * the module is loaded lazily so Expo Go never touches it.
+ * the module is loaded lazily so Expo Go never touches it. Check Expo Go's native marker too,
+ * because executionEnvironment alone did not identify the affected Android runtime.
  */
-export const remindersSupported = Platform.OS !== 'web' && Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
+export const remindersSupported = Platform.OS !== 'web'
+  && !isRunningInExpoGo()
+  && Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
 const supported = remindersSupported;
 
 type NotificationsModule = typeof import('expo-notifications');

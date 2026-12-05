@@ -32,7 +32,7 @@ const FAB_RING = 3;
  * the bottom inset inside it, so the Android navigation bar and the iOS home indicator never cover
  * a tab and screens never scroll underneath.
  */
-export function TabBar({ state, descriptors, navigation }: ExpoTabBarProps) {
+export function TabBar({ state, descriptors, emitter, navigateToTab }: ExpoTabBarProps) {
   const { theme, shadows } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -52,10 +52,10 @@ export function TabBar({ state, descriptors, navigation }: ExpoTabBarProps) {
     const Icon = tabIcons[route.name] ?? Home;
 
     const onPress = () => {
-      const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+      const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
       if (!focused && !event.defaultPrevented) {
         Haptics.selectionAsync().catch(() => undefined);
-        navigation.navigate(route.name, route.params);
+        navigateToTab(route.key);
       }
     };
 
@@ -66,7 +66,7 @@ export function TabBar({ state, descriptors, navigation }: ExpoTabBarProps) {
         accessibilityState={{ selected: focused }}
         accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
         onPress={onPress}
-        onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
+        onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}
         style={styles.tab}
       >
         {() => (
@@ -135,6 +135,9 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
     height: layout.tabBar,
     overflow: 'visible',
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
   },
   group: {
     flex: 1,

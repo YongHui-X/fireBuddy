@@ -17,6 +17,8 @@ export const recurringFrequencyLabels: Record<RecurringFrequency, string> = {
 };
 
 export interface RecurringTemplate {
+  originalAmount?: string | null;
+  originalCurrency?: string | null;
   transactionType: TransactionType;
   amount: string;
   categoryId: string | null;
@@ -159,6 +161,8 @@ export function createRecurringRule(
     template: {
       transactionType: input.transactionType,
       amount: input.amount,
+      originalAmount: input.originalAmount,
+      originalCurrency: input.originalCurrency,
       categoryId: input.categoryId,
       accountId: input.accountId,
       description: input.description,

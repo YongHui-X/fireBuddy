@@ -1,6 +1,8 @@
+import type { ComponentRef } from 'react';
 import { NICKNAME_MAX_LENGTH, normaliseNickname, type LegalDocumentId } from '@firebuddy/shared';
-import { useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import * as SystemUI from 'expo-system-ui';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, type TextInput } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,6 +16,7 @@ import { AppText } from '@/components/ui/Text';
 import { TextField } from '@/components/ui/TextField';
 import { layout, spacing } from '@/constants/tokens';
 import { useUserProfile } from '@/lib/user-profile';
+import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { useTheme } from '@/lib/theme';
 
 /**
@@ -29,15 +32,20 @@ export default function WelcomeScreen() {
   const { theme } = useTheme();
   const { completeWelcome, completeTour, setRegion } = useUserProfile();
   const { startTour } = useTour();
-  const input = useRef<TextInput>(null);
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
   const [draft, setDraft] = useState('');
   const [stage, setStage] = useState<'ask' | 'country' | 'greet'>('ask');
   const [nickname, setNickname] = useState<string | null>(null);
+  const { currencySettings, setCurrencySettings } = useFireBuddy();
   const [region, setRegionChoice] = useState<RegionChoice>({ country: 'SG', currency: 'SGD' });
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [agreedPrivacy, setAgreedPrivacy] = useState(false);
   const agreed = agreedTerms && agreedPrivacy;
   const cleaned = normaliseNickname(draft);
+
+  useFocusEffect(useCallback(() => {
+    void SystemUI.setBackgroundColorAsync(theme.bg).catch(() => undefined);
+  }, [theme.bg]));
 
   // Android back must not slip past the welcome unanswered: each stage returns to the one before.
   useEffect(() => {
@@ -67,12 +75,13 @@ export default function WelcomeScreen() {
   };
 
   const leave = (tour: boolean) => {
+    if (!currencySettings) setCurrencySettings(region.currency);
     completeWelcome(nickname);
     if (router.canGoBack()) router.back();
     else router.replace('/');
     if (tour) {
-      // The spotlight keeps re-measuring while Home settles behind the closing welcome, so no wait is needed.
-      startTour();
+      // Defer the tour until after navigation commits; the overlay retries target measurement.
+      requestAnimationFrame(() => requestAnimationFrame(startTour));
     } else {
       completeTour();
     }
@@ -110,14 +119,8 @@ export default function WelcomeScreen() {
             />
             {/* Sign-up agreement: both boxes must be ticked to go on; finishing the welcome records this version (see completeWelcome). */}
             <View style={styles.agreements}>
-              <CheckboxRow checked={agreedTerms} onChange={setAgreedTerms} accessibilityLabel="I agree to the Terms of use">
-                {'I agree to the '}
-                <AppText variant="bodyMedium" tone="accentText" accessibilityRole="link" onPress={() => openLegal('terms')} suppressHighlighting style={{ textDecorationLine: 'underline' }}>Terms of use</AppText>
-              </CheckboxRow>
-              <CheckboxRow checked={agreedPrivacy} onChange={setAgreedPrivacy} accessibilityLabel="I have read the Privacy policy">
-                {"I've read the "}
-                <AppText variant="bodyMedium" tone="accentText" accessibilityRole="link" onPress={() => openLegal('privacy')} suppressHighlighting style={{ textDecorationLine: 'underline' }}>Privacy policy</AppText>
-              </CheckboxRow>
+              <CheckboxRow checked={agreedTerms} onChange={setAgreedTerms} accessibilityLabel="I agree to the Terms of use" label="I agree to the" linkLabel="Terms of use" onLinkPress={() => openLegal('terms')} />
+              <CheckboxRow checked={agreedPrivacy} onChange={setAgreedPrivacy} accessibilityLabel="I have read the Privacy policy" label="I've read the" linkLabel="Privacy policy" onLinkPress={() => openLegal('privacy')} />
               <AppText variant="caption" tone="ink3">FireBuddy is for information only, not financial advice.</AppText>
             </View>
             <View style={styles.actions}>
@@ -130,7 +133,7 @@ export default function WelcomeScreen() {
               <Doudou pose="point" size={112} motion="idle" />
               <AppText variant="pageTitle" align="center" accessibilityRole="header">Where do you live?</AppText>
             </View>
-            <RegionPicker value={region} onChange={setRegionChoice} />
+            <RegionPicker countryOnly={!!currencySettings} value={region} onChange={setRegionChoice} />
             <View style={styles.actions}>
               <Button label="Continue" variant="primary" block onPress={chooseRegion} />
               <Button label="Back" variant="text" block onPress={() => setStage('ask')} />

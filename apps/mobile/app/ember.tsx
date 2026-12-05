@@ -1,3 +1,4 @@
+import type { ComponentRef } from 'react';
 import { useRouter } from 'expo-router';
 import { ArrowUp, History, PlugZap, SquarePen } from 'lucide-react-native';
 import { selectDoudouMessageId } from '@firebuddy/shared';
@@ -22,7 +23,6 @@ import { useKeyboardInset } from '@/hooks/use-keyboard-inset';
 import { useAiPreference } from '@/lib/ai-preference';
 import { MAX_EMBER_QUESTION_LENGTH } from '@/lib/ember-api';
 import { useTheme } from '@/lib/theme';
-import { useRegion } from '@/lib/user-profile';
 
 /**
  * DouDou, the Singapore finance guide, as a phone chat: transcript above, composer pinned to the
@@ -36,9 +36,8 @@ export default function EmberScreen() {
   const insets = useScreenInsets();
   const ember = useEmber();
   const consent = useAiPreference();
-  const { isSingapore } = useRegion();
-  const scrollRef = useRef<ScrollView>(null);
-  const inputRef = useRef<TextInput>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const keyboardInset = useKeyboardInset();
@@ -66,7 +65,7 @@ export default function EmberScreen() {
         <ScrollView ref={scrollRef} style={styles.flex} contentContainerStyle={styles.transcript} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
           <PageToolbar
             title="Ask DouDou"
-            description={isSingapore ? 'Grounded answers on CPF, SRS, savings and FIRE, with sources.' : 'Answers on budgeting, saving and FIRE, with sources.'}
+            description="Big questions? Let’s chat."
             onBack={() => router.back()}
             trailing={ember.aiOff ? undefined : (
               <View style={styles.toolbarActions}>
@@ -105,9 +104,7 @@ export default function EmberScreen() {
                 <Doudou pose="hello" size={80} motion="idle" />
                 <View style={styles.introCopy}>
                   <AppText variant="cardTitle">Hi, I&apos;m DouDou!</AppText>
-                  <AppText variant="bodySmall" tone="ink2">{isSingapore
-                    ? 'I explain CPF, SRS, Savings Bonds and your own FireBuddy figures, and show where each answer comes from. I never change your records or give regulated advice.'
-                    : 'I explain budgeting, saving, investing basics, FIRE and your own FireBuddy figures. My sources are Singapore-focused, so I keep advice general for you. I never change your records or give regulated advice.'}</AppText>
+                  <AppText variant="bodySmall" tone="ink2">Your money buddy, one question at a time.</AppText>
                 </View>
               </View>
               <AppText variant="overline" tone="ink2">Not sure where to start? Try a guided question</AppText>
@@ -152,7 +149,7 @@ export default function EmberScreen() {
               accessibilityLabel="Your question for DouDou"
               value={ember.draft}
               onChangeText={(text) => ember.setDraft(text.slice(0, MAX_EMBER_QUESTION_LENGTH))}
-              placeholder={ember.aiOff ? 'Turn on DouDou above to ask a question' : ember.availability.available ? (isSingapore ? 'Ask about CPF, SRS, savings or FIRE…' : 'Ask about budgeting, saving or FIRE…') : 'DouDou is not set up in this version'}
+              placeholder={ember.aiOff ? 'Turn on DouDou above to ask a question' : ember.availability.available ? 'What’s on your mind?' : 'DouDou is not set up in this version'}
               placeholderTextColor={theme.ink3}
               editable={!ember.aiOff && ember.availability.available}
               multiline
@@ -171,7 +168,7 @@ export default function EmberScreen() {
               <ArrowUp size={20} color={canSend ? theme.onPrimary : theme.ink3} strokeWidth={2.4} />
             </Pressable>
           </View>
-          <AppText variant="caption" tone="ink3" align="center">Educational guidance with sources, not regulated financial advice.</AppText>
+          <AppText variant="caption" tone="ink3" align="center">For learning, not financial advice.</AppText>
         </View>
       </KeyboardAvoidingView>
 

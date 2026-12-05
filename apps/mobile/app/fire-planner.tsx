@@ -4,6 +4,7 @@ import { Landmark, PencilLine, SlidersHorizontal } from 'lucide-react-native';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { IncomeOutlookCard } from '@/components/fire/IncomeOutlookCard';
 import { ProjectionChart } from '@/components/fire/ProjectionChart';
 import { ScenarioSheet } from '@/components/fire/ScenarioSheet';
 import { Screen } from '@/components/layout/Screen';
@@ -24,6 +25,7 @@ import { useWealth } from '@/hooks/use-wealth';
 import { useTheme } from '@/lib/theme';
 import { usePrivacy } from '@/lib/privacy';
 import { useRegion } from '@/lib/user-profile';
+import { incomeOutlook } from '@/lib/salary-plan';
 
 /**
  * The saved retirement plan on a phone, told top-down: when you retire, whether the money lasts,
@@ -106,7 +108,7 @@ interface ResultsProps {
 }
 
 function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario, onAssets, onEdit }: ResultsProps) {
-  const { money, signedMoney, percent } = usePrivacy();
+  const { reportMoney: money, reportSignedMoney: signedMoney, percent } = usePrivacy();
   const { isSingapore } = useRegion();
   // Every amount on the planner is in today's money; one set of numbers only (owner, 10 Oct 2026).
   const real = todaysMoney(fire);
@@ -122,10 +124,12 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
   // Progress today: current net worth (Home's figure: cash, investments and everything else, minus
   // debts) against the amount needed, both in today's money (owner, 10 and 13 Oct 2026). On track /
   // Shortfall still comes from the projection.
-  const { netWorth, active: wealthRows } = useWealth();
+  const { netWorth, hasValuedPositions, completeness, missingNames } = useWealth();
   const neededToday = real(fire.fiTarget, plan.retirementMonth) ?? 0;
   const goalProgress = neededToday > 0 ? Math.max(0, netWorth) / neededToday : 1;
   const progressLabel = `${percent(goalProgress)} achieved`;
+  // Name the balances still missing instead of a vague "add balances" (owner, 25 Nov 2026).
+  const missingLabel = missingNames.length > 3 ? `${missingNames.slice(0, 3).join(', ')} and ${missingNames.length - 3} more` : missingNames.join(', ');
   // Why the plan's starting amount differs from net worth (owner, 10 Oct 2026).
   const planAssets = now(fire.currentInvestableAssets);
   const netWorthInfo = [
@@ -165,6 +169,10 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
   const goalMonth = plan.retirementMonth;
   const later = realistic && plan.fireType !== 'coast' && realistic > goalMonth ? realistic : null;
   const verb = primary.key === 'barista' ? 'Go part-time' : 'Retire';
+  // Income outlook reads pay up to the goal date, the year the timeline, budget and amounts needed
+  // use, so Barista's part-time year matches its stage (owner, 29 Oct 2026; PRD 6.6.1, 23).
+  const payAfterCpf = isSingapore && plan.residency !== 'foreigner';
+  const income = incomeOutlook(plan, fire.effectiveDate, goalMonth, { isSingapore: payAfterCpf });
   const shortfallActions = [
     ...(fire.requiredMonthlyInvestment != null ? [`Invest ${now(fire.requiredMonthlyInvestment)} a month instead of ${contribution}.`] : []),
     ...(later
@@ -180,7 +188,7 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
       ? `To reach your goal of ${typeName} at age ${goalAge}, it is recommended to do either one of the following:`
       : `Your goal of ${typeName} at age ${goalAge} can’t be reached by investing more. Try a later age.`;
   // Non-breaking spaces keep "(S$650 a month)" on one line.
-  const saveMore = pay ? `Save 10% more of your pay (${money(pay.extra, 0)} a month)` : null;
+  const saveMore = pay ? `Save 10% more of your take-home pay (${money(pay.extra, 0)} a month)` : null;
   const fasterBy = pay
     ? pay.monthsEarlier !== null && pay.monthsEarlier > 0
       ? `${yearsText(pay.monthsEarlier)} earlier to FI`
@@ -229,14 +237,16 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
 
   // Each stage's dashed line on the chart: a short word before its year at the foot, its age on top.
   const stageWord: Record<string, string> = { fire: 'Retire', coast: 'Coast', barista: 'Part-time', full: plan.fireType === 'barista' ? 'Stop' : 'Retire' };
-  const chartStages = stages.flatMap((stage) => { const month = plannedMonth(stage); return month ? [{ month, label: stageWord[stage.key] ?? 'Retire', age: ageAt(plan, month) }] : []; });
+  // With two stages the key names each line, so the second dashed line is never a mystery (owner, 25 Nov 2026).
+  const stageName: Record<string, string> = { fire: 'Retire', coast: 'Coast age', barista: 'Go part-time', full: plan.fireType === 'barista' ? 'Part-time ends' : 'Retire' };
+  const chartStages = stages.flatMap((stage) => { const month = plannedMonth(stage); return month ? [{ month, label: stageWord[stage.key] ?? 'Retire', age: ageAt(plan, month), name: stageName[stage.key] }] : []; });
 
   // The planned path, one short row per event: stages, CPF LIFE, the money running out (only if it
   // does) and the plan's end. No "not reached" rows (owner, 10 Oct 2026).
   const events: TimelineEvent[] = [
     ...stageEvents,
     ...(isSingapore && cpfIncluded ? [{ key: 'cpf', label: 'CPF LIFE payouts start', month: cpfMonth, age: plan.cpfStartAge }] : []),
-    ...(plan.lumpSums ?? []).filter((item) => item.label === CPF_WITHDRAWAL_LABEL).map((item) => ({ key: 'cpfWithdrawal', label: 'CPF withdrawal at 55', month: item.month, age: ageAt(plan, item.month) })),
+    ...(isSingapore ? (plan.lumpSums ?? []).filter((item) => item.label === CPF_WITHDRAWAL_LABEL).map((item) => ({ key: 'cpfWithdrawal', label: 'CPF withdrawal at 55', month: item.month, age: ageAt(plan, item.month) })) : []),
     ...(depletion ? [{ key: 'runsOut', label: 'Money runs out', month: depletion, age: ageAt(plan, depletion), tone: 'warn' as const }] : []),
     { key: 'end', label: 'Plan ends', month: endMonth, age: plan.endAge },
   ];
@@ -255,7 +265,7 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
       <Card tone="hero" style={styles.hero}>
         {/* Only what matters at a glance; the detail sits behind the (i) (owner, 10 Oct 2026). */}
         <View style={styles.heroTitle}>
-          <Chip label={typeName} tone="gold" round />
+          <Chip label={typeName} tone="heroUp" round />
         </View>
         <AppText variant="pageTitle" tone="hero" style={styles.heroLine}>{heroLine}</AppText>
         <View style={styles.heroStatus}>
@@ -264,9 +274,9 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
             <Chip label={funded ? 'On track' : 'Shortfall'} tone={funded ? 'heroUp' : 'warning'} round />
             <InfoButton title={typeName} body={heroInfo} tone="hero" />
           </View>
-          <AppText variant="captionMedium" tone="hero">{progressLabel}</AppText>
+          {completeness === 'complete' ? <AppText variant="captionMedium" tone="hero">{progressLabel}</AppText> : null}
         </View>
-        <ProgressTrack value={goalProgress} color={funded ? theme.railActiveInk : theme.warning} height={8} keepColorWhenOver accessibilityLabel={`Net worth is ${progressLabel}`} />
+        {completeness === 'complete' ? <ProgressTrack value={goalProgress} color={theme.railActiveInk} trackColor={theme.heroChipBg} height={8} keepColorWhenOver accessibilityLabel={`Net worth is ${progressLabel}`} /> : null}
         <View style={[styles.heroMeta, { borderTopColor: theme.heroLine }]}>
           <View style={styles.heroMetaRow}>
             <AppText variant="overline" tone="heroMuted" style={styles.heroMetaLabel}>Amount needed (today’s $)</AppText>
@@ -278,11 +288,17 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
           </View>
           <View style={styles.heroMetaRow}>
             <View style={[styles.heroTitle, styles.heroMetaLabel]}>
-              <AppText variant="overline" tone="heroMuted">Current net worth</AppText>
+              <AppText variant="overline" tone="heroMuted">{completeness === 'complete' ? 'Current net worth' : 'Partial net worth'}</AppText>
               <InfoButton title="Net worth and your plan" body={netWorthInfo} tone="hero" />
             </View>
-            <AppText variant="amount" tone="hero" numberOfLines={1} adjustsFontSizeToFit style={styles.heroMetaValue}>{wealthRows.length ? signedMoney(netWorth, 0) : '—'}</AppText>
+            <AppText variant="amount" tone="hero" numberOfLines={1} adjustsFontSizeToFit style={styles.heroMetaValue}>{hasValuedPositions ? signedMoney(netWorth, 0) : '—'}</AppText>
           </View>
+          {completeness !== 'complete' && missingLabel ? (
+            <View style={styles.missing}>
+              <AppText variant="caption" tone="heroMuted">{`Missing: ${missingLabel}`}</AppText>
+              <Button label="Add balance" variant="primary" size="compact" onPress={onAssets} />
+            </View>
+          ) : null}
         </View>
       </Card>
 
@@ -316,7 +332,7 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
                 <AppText variant="bodySmall" tone="ink" style={styles.bulletText}>{action}</AppText>
               </View>
             ))}
-            {!funded ? <AppText variant="caption" tone="ink2" style={styles.mixNote}>Or mix smaller steps of each in Try a scenario.</AppText> : null}
+            {!funded ? <AppText variant="caption" tone="ink2" style={styles.mixNote}>You may also use Try a scenario below to test different scenarios without editing your plan.</AppText> : null}
           </View>
         ) : null}
       </Card>
@@ -416,6 +432,9 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
         </View>
       </Card>
 
+      {/* 5b. Pay now and at the goal date, below the budget it funds (owner, 29 Oct 2026). */}
+      {income ? <IncomeOutlookCard outlook={income} year={goalMonth.slice(0, 4)} isSingapore={payAfterCpf} /> : null}
+
       {/* 6. Evidence, folded away. */}
       <Collapsible title="How the numbers are calculated">
         <AppText variant="bodySmall" tone="ink2">
@@ -425,7 +444,7 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
         <Formula label="Amount needed" value={`Enough to pay ${money(plan.monthlySpending, 0)} a month to age ${plan.endAge}${isSingapore && cpfIncluded ? ', after CPF LIFE and other income' : ', after other income'}${plan.lumpSums?.length ? ' and your big costs and payments' : ''} = ${atRetirement(fire.fiTarget)}`} />
         <Formula label="Projected amount" value={`${now(fire.currentInvestableAssets)} now plus ${contribution} a month${stepUp ? ` rising ${pct(stepUp)} a year` : ''}, grown to ${retireMonth} = ${atRetirement(fire.projectedPortfolio)}`} />
         <Formula label="On track" value={`Projected ${atRetirement(fire.projectedPortfolio)} ÷ needed ${atRetirement(fire.fiTarget)} = ${percent(progress, 1)}`} />
-        <Formula label="How far you are" value={`Net worth ${signedMoney(netWorth, 0)} ÷ needed ${atRetirement(fire.fiTarget)} = ${percent(goalProgress, 1)}`} />
+        <Formula label="How far you are" value={completeness === 'complete' ? `Net worth ${signedMoney(netWorth, 0)} ÷ needed ${atRetirement(fire.fiTarget)} = ${percent(goalProgress, 1)}` : 'Add current balances in Wealth to see progress.'} />
       </Collapsible>
 
       <Collapsible title="Assumptions and data quality">
@@ -436,7 +455,7 @@ function Results({ fire, pay, affordableSpending, idealStages, theme, onScenario
           <AppText variant="bodySmall" tone="ink2">{`Spending based on ${fire.spendingBaseline.completedMonths} recorded month${fire.spendingBaseline.completedMonths === 1 ? '' : 's'}.`}</AppText>
         ) : null}
         {fire.warnings
-          .filter((warning) => (isSingapore && plan.residency !== 'foreigner') || warning.code !== 'cpf_not_included')
+          .filter((warning) => (isSingapore && plan.residency !== 'foreigner') || !warning.code.startsWith('cpf_'))
           .map((warning) => <AppText key={warning.code} variant="bodySmall" tone="ink2">{`• ${shortWarning(warning.code, warning.message)}`}</AppText>)}
         <AppText variant="caption" tone="ink3">{provenanceSummary(plan.provenance)}</AppText>
         {isSingapore && cpfIncluded && plan.cpfEstimate ? (
@@ -558,6 +577,12 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     marginTop: spacing.lg,
     marginBottom: spacing.sm,
+  },
+  missing: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: spacing.sm,
   },
   heroMeta: {
     gap: spacing.sm,

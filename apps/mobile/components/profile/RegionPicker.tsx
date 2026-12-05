@@ -1,4 +1,5 @@
-import { CURRENCIES, currencyForCountry, currencyPrefix, findCountry, isSingapore, searchCountries } from '@firebuddy/shared';
+import type { ComponentRef } from 'react';
+import { CURRENCIES, currencyForCountry, currencyPrefix, findCountry, searchCountries } from '@firebuddy/shared';
 import { Check, Coins } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type TextInput } from 'react-native';
@@ -19,9 +20,9 @@ export interface RegionChoice {
  * Country field plus the currency, pre-filled from the country and changeable. The chosen country
  * sits in the field; tapping it opens a searchable list (Singapore first) that closes on a pick. Used by the welcome and by Profile. Presentation only: the caller saves the choice.
  */
-export function RegionPicker({ value, onChange }: { value: RegionChoice; onChange: (next: RegionChoice) => void }) {
+export function RegionPicker({ value, onChange, countryOnly = false }: { value: RegionChoice; onChange: (next: RegionChoice) => void; countryOnly?: boolean }) {
   const { theme } = useTheme();
-  const input = useRef<TextInput>(null);
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [currencyOpen, setCurrencyOpen] = useState(false);
@@ -31,7 +32,7 @@ export function RegionPicker({ value, onChange }: { value: RegionChoice; onChang
 
   const pick = (code: string) => {
     // Changing country resets the currency to that country's own; the user can still override it below.
-    onChange({ country: code, currency: currencyForCountry(code) });
+    onChange({ country: code, currency: countryOnly ? value.currency : currencyForCountry(code) });
     setQuery('');
     setSearching(false);
     input.current?.blur();
@@ -81,20 +82,16 @@ export function RegionPicker({ value, onChange }: { value: RegionChoice; onChang
           );
         })}
       </ScrollView> : null}
-      <SelectField
-        label="Currency"
+      {countryOnly ? null : <SelectField
+        label="Account currency"
         icon={Coins}
         value={`${value.currency} · ${currencyPrefix(value.currency).trim()}`}
-        help={isSingapore(value.country)
-          ? 'Singapore gets CPF, SRS and HDB tools.'
-          : 'Outside Singapore, FireBuddy keeps things general: no CPF, SRS or HDB.'}
         onPress={() => setCurrencyOpen(true)}
-      />
+      />}
       <ActionSheet
         open={currencyOpen}
         onClose={() => setCurrencyOpen(false)}
         title="Currency"
-        description="Every amount in FireBuddy is shown in this currency."
         actions={CURRENCIES.map((code) => ({
           key: code,
           label: code,

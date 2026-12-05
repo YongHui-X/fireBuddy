@@ -1,5 +1,5 @@
 import { CPF_RETIREMENT_SUMS, cpfRetirementSum, standardCpfLifePayout, withCpfEstimate, type CpfRetirementSum } from './cpf-life';
-import { calendarMonth, monthIndex } from './retirement';
+import { calendarMonth, monthIndex, projectGrossMonthlySalary } from './retirement';
 import type { RetirementPlan, WealthPosition, WealthPositionSnapshot } from './types';
 
 /**
@@ -16,7 +16,8 @@ import type { RetirementPlan, WealthPosition, WealthPositionSnapshot } from './t
  *   S$30,000. Extra interest goes to SA, or RA from 55.
  * - Basic Healthcare Sum: S$79,000 in 2026.
  * Simplifications, stated in the app: interest is credited monthly (CPF credits it yearly); after
- * 2026 pay, ceilings and the BHS grow with the plan's inflation; MediSave spent on premiums or bills
+ * 2026 ceilings and the BHS grow with inflation; pay uses the chosen salary increment, or inflation
+ * for older plans. MediSave spent on premiums or bills
  * and OA used for anything but the home loan are not modelled.
  */
 export const CPF_PROJECTION_SOURCE_DATE = '2026-10-10';
@@ -63,6 +64,65 @@ function ratesAt(plan: Pick<RetirementPlan, 'residency' | 'prSinceYear' | 'birth
   return bandFor(FULL_RATES, ageMonths);
 }
 
+/** Employee plus employer CPF for calendar month `index`, split by account. */
+export interface CpfContributionSplit {
+  oa: number;
+  /** SA before 55, RA after. */
+  saOrRa: number;
+  ma: number;
+}
+
+/**
+ * CPF paid on `gross` monthly pay in calendar month `index`: ordinary wages up to the ceiling, plus
+ * the bonus in December up to the annual ceiling, split OA, SA (or RA) and MA by age. `grown`
+ * scales the 2026 ceilings. Null without CPF (a foreigner or no pay).
+ */
+function contributionForMonth(
+  plan: Pick<RetirementPlan, 'residency' | 'prSinceYear' | 'birthMonth' | 'pay'>,
+  index: number,
+  gross: number,
+  grown = 1,
+): CpfContributionSplit | null {
+  const rates = plan.pay ? ratesAt(plan, index) : null;
+  if (!rates || !plan.pay || !(gross > 0)) return null;
+  const ordinary = Math.min(gross, OW_CEILING * grown);
+  let wage = ordinary;
+  if (index % 12 === 11 && plan.pay.bonusMonths > 0) {
+    const additionalCeiling = Math.max(0, ANNUAL_CEILING * grown - ordinary * 12);
+    wage += Math.min(plan.pay.bonusMonths * gross, additionalCeiling);
+  }
+  const total = wage * rates[1];
+  const [, saShare, maShare] = bandFor(ALLOCATION, index - monthIndex(plan.birthMonth));
+  const ma = total * maShare, saOrRa = total * saShare;
+  return { oa: total - ma - saOrRa, saOrRa, ma };
+}
+
+/**
+ * CPF paid from salary for each month from `fromDate`'s month up to, but not including, the month
+ * of `today` (PRD 6.4.2). A month's CPF lands the month after, so a balance entered in November
+ * gains November's contribution once December starts. Uses today's gross pay for every month and
+ * stops at the plan's stop-work month. Zero without CPF.
+ */
+export function cpfContributionsSince(
+  plan: Pick<RetirementPlan, 'residency' | 'prSinceYear' | 'birthMonth' | 'pay' | 'retirementMonth'>,
+  fromDate: string,
+  today: string,
+): { oa: number; sa: number; ma: number; months: number } {
+  const totals = { oa: 0, sa: 0, ma: 0, months: 0 };
+  if (!plan.pay || !/^\d{4}-\d{2}/.test(fromDate) || !/^\d{4}-\d{2}$/.test(plan.birthMonth.slice(0, 7))) return totals;
+  const stop = /^\d{4}-\d{2}/.test(plan.retirementMonth ?? '') ? monthIndex(plan.retirementMonth.slice(0, 7)) : Infinity;
+  const end = Math.min(monthIndex(today.slice(0, 7)), stop);
+  for (let index = monthIndex(fromDate.slice(0, 7)); index < end; index++) {
+    const split = contributionForMonth(plan, index, plan.pay.grossMonthly);
+    if (!split) continue;
+    totals.oa += split.oa;
+    totals.sa += split.saOrRa;
+    totals.ma += split.ma;
+    totals.months += 1;
+  }
+  return totals;
+}
+
 /** The person's own CPF contribution this month on today's pay, for the take-home figure (rule 23). */
 export function employeeCpfNow(plan: RetirementPlan, effectiveDate: string): number {
   const rates = plan.pay ? ratesAt(plan, monthIndex(effectiveDate)) : null;
@@ -101,8 +161,8 @@ export function projectCpf(plan: RetirementPlan, effectiveDate: string, sum: Cpf
   const frs = cpfRetirementSum('frs', birthYear + 55, plan.inflation);
   // After 2026 the ceilings and the BHS grow with inflation, a stated assumption.
   const grown = (index: number) => (1 + plan.inflation) ** Math.max(0, Math.floor(index / 12) - RATES_YEAR);
-  // Pay is typed in today's money and keeps pace with inflation.
-  const payGrowth = (index: number) => (1 + plan.inflation) ** ((index - now) / 12);
+  // Home costs still follow inflation; a salary increment changes wages only.
+  const inflationGrowth = (index: number) => (1 + plan.inflation) ** ((index - now) / 12);
   const discount55 = (index: number) => (1 + SMRA_RATE) ** ((index - at55) / 12);
   // Balances typed in an earlier month are projected from that month; a future month reads as now.
   const typed = /^\d{4}-(0[1-9]|1[0-2])$/.test(balances.month) ? monthIndex(balances.month) : now;
@@ -128,20 +188,13 @@ export function projectCpf(plan: RetirementPlan, effectiveDate: string, sum: Cpf
   for (let index = start; index < payoutStart; index++) {
     const after55 = index > at55;
     // 1. Contributions while working: ordinary wages each month, the bonus in December.
-    const rates = index < stopWork && plan.pay ? ratesAt(plan, index) : null;
-    if (rates && plan.pay) {
-      const ordinary = Math.min(plan.pay.grossMonthly * payGrowth(index), OW_CEILING * grown(index));
-      let wage = ordinary;
-      if (index % 12 === 11 && plan.pay.bonusMonths > 0) {
-        const additionalCeiling = Math.max(0, ANNUAL_CEILING * grown(index) - ordinary * 12);
-        wage += Math.min(plan.pay.bonusMonths * plan.pay.grossMonthly * payGrowth(index), additionalCeiling);
-      }
-      const total = wage * rates[1];
-      const [, saShare, maShare] = bandFor(ALLOCATION, index - birth);
-      const toMa = total * maShare, toSaOrRa = total * saShare;
-      oa += total - toMa - toSaOrRa;
-      ma += toMa;
-      if (after55) toRa(toSaOrRa, index); else sa += toSaOrRa;
+    const split = index < stopWork && plan.pay
+      ? contributionForMonth(plan, index, projectGrossMonthlySalary(plan, effectiveDate, calendarMonth(index))!, grown(index))
+      : null;
+    if (split) {
+      oa += split.oa;
+      ma += split.ma;
+      if (after55) toRa(split.saOrRa, index); else sa += split.saOrRa;
     }
     // 2. MediSave above the BHS overflows: to SA (OA once SA holds the FRS) before 55, to RA from 55.
     const bhs = BHS * grown(Math.min(index, birth + 65 * 12));
@@ -155,7 +208,7 @@ export function projectCpf(plan: RetirementPlan, effectiveDate: string, sum: Cpf
     // The downpayment is typed in today's money, so it is grown with inflation to the month of purchase.
     if (index === buyIndex) {
       oaAtPurchase = oa;
-      oa = Math.max(0, oa - (plan.property?.oaDownpayment ?? 0) * payGrowth(index));
+      oa = Math.max(0, oa - (plan.property?.oaDownpayment ?? 0) * inflationGrowth(index));
     }
     if (home && index >= monthIndex(home.fromMonth) && index < monthIndex(home.untilMonth)) oa = Math.max(0, oa - home.oaMonthly);
     // 4. Interest, with extra interest on the first S$60,000 (at most S$20,000 from OA).

@@ -50,12 +50,15 @@ function toneColor(theme: Theme, tone: TextTone) {
  * Every piece of text goes through here so the exact font family is always set (Android cannot fake
  * weights). Wrapping text never leaves one word alone on its last line (owner, 10 Oct 2026): plain
  * string children keep their last two words together, and the platform's balanced line breaking
- * evens out the lines. One-line text is left as it is.
+ * evens out the lines. One-line text, and a single word such as an amount, is left as it is: on some
+ * Android phones (OnePlus, Oppo) balanced breaking measures a word slightly too narrow and cuts its end
+ * off, so "S$221.45" showed as "S$2" in Insights (owner, 27 Nov 2026).
  */
 export function AppText({ variant = 'body', tone = 'ink', align, style, children, ...rest }: AppTextProps) {
   const { theme } = useTheme();
   const color = toneColor(theme, tone);
-  const wraps = rest.numberOfLines !== 1;
+  const singleWord = typeof children === 'string' && !/\s/.test(children);
+  const wraps = rest.numberOfLines !== 1 && !singleWord;
   return (
     <Text
       textBreakStrategy={wraps && Platform.OS === 'android' ? 'balanced' : undefined}

@@ -5,6 +5,7 @@ import {
   getExpenseMonthOptions,
   getInsightDateBounds,
   getMonthDateBounds,
+  summariseSpendingByAccount,
   summariseSpendingByCategory,
   topExpenses,
   type InsightRange,
@@ -21,11 +22,11 @@ export interface InsightSelection {
 
 /**
  * Expense-only analytics for one selection: the inclusive date bounds, the matching expenses,
- * the category breakdown, the trend series and the largest entries. Memoised so the screen only
+ * the category breakdown, spending per account, the trend series and the largest entries. Memoised so the screen only
  * renders. Income never enters these figures, matching the web Insights route.
  */
 export function useInsights({ range, month }: InsightSelection) {
-  const { transactions, categories } = useFireBuddy();
+  const { transactions, categories, accounts } = useFireBuddy();
   const today = useMemo(() => getDeviceDateKey(), []);
 
   return useMemo(() => {
@@ -45,8 +46,9 @@ export function useInsights({ range, month }: InsightSelection) {
       average,
       peak: peak.expenses > 0 ? peak : null,
       top: topExpenses(expenses, 4),
+      byAccount: summariseSpendingByAccount(expenses, accounts),
       months: getExpenseMonthOptions(transactions, today.slice(0, 7)),
       transactionCount: expenses.length,
     };
-  }, [transactions, categories, range, month, today]);
+  }, [transactions, categories, accounts, range, month, today]);
 }

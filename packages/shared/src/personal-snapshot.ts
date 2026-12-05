@@ -2,7 +2,7 @@ import { buildDebtSummary } from './debt';
 import { summariseEssentialSpending } from './essential';
 import { getDeviceDateKey, shiftMonthKey } from './format';
 import { getMonthSummary, summariseSpendingByCategory, transactionMagnitude } from './ledger';
-import { calculateRetirement } from './retirement';
+import { calculateRetirement, planningAssetTotal } from './retirement';
 import type {
   Category,
   FireCalculationResult,
@@ -12,7 +12,7 @@ import type {
   WealthPosition,
   WealthPositionSnapshot,
 } from './types';
-import { eligibleAssetTotal, latestSnapshotByPosition, summariseWealth } from './wealth';
+import { eligibleAssetTotal, latestSnapshotByPosition, retirementAssetBreakdown, summariseWealth } from './wealth';
 
 /**
  * The aggregate snapshot Ember personalises answers with, computed on the device that holds
@@ -113,17 +113,27 @@ export function buildPersonalSnapshot(input: PersonalSnapshotInput): PersonalSna
   const snapshotStatus = wealth.active.length === 0 || wealth.missingValues > 0 ? 'missing' : stale ? 'stale' : 'current';
   const complete = wealth.active.length > 0 && wealth.missingValues === 0;
 
-  const emergencyFund = wealth.assets
-    .filter((position) => position.isEmergencyFund)
+  // With no asset marked, the runway is unknown, not zero months (owner's test, 15 Nov 2026).
+  const emergencyAssets = wealth.assets.filter((position) => position.isEmergencyFund);
+  const emergencyFund = emergencyAssets
     .reduce((sum, position) => sum + Number(latest.get(position.id)?.amount ?? 0), 0);
-  const runway = essential.averageEssential && essential.averageEssential > 0 ? emergencyFund / essential.averageEssential : null;
-  const investable = wealth.assets.filter((position) => position.includeInFi).reduce((sum, position) => sum + Number(latest.get(position.id)?.amount ?? 0), 0);
+  const runway = emergencyAssets.length > 0 && essential.averageEssential && essential.averageEssential > 0 ? emergencyFund / essential.averageEssential : null;
+  // A retirement balance may be in net worth, but is not spendable FI capital before access age.
+  const investable = wealth.assets.filter((position) => {
+    if (!position.includeInFi) return false;
+    const age = position.retirementAccount?.accessAge;
+    const birthMonth = input.retirementPlan?.birthMonth;
+    return age === undefined || (birthMonth && `${Number(birthMonth.slice(0, 4)) + age}-${birthMonth.slice(5, 7)}` <= todayKey.slice(0, 7));
+  }).reduce((sum, position) => sum + Number(latest.get(position.id)?.amount ?? 0), 0);
 
   let fire = input.fire ?? null;
   if (fire === null) {
-    const starting = input.retirementPlan ? eligibleAssetTotal(input.positions, latest, input.retirementPlan.assetIds) : null;
+    const breakdown = input.retirementPlan && !input.retirementPlan.portfolioOverride
+      ? retirementAssetBreakdown(input.positions, latest, input.retirementPlan.assetIds, input.retirementPlan.birthMonth, todayKey) : null;
+    const starting = input.retirementPlan ? input.retirementPlan.portfolioOverride
+      ? eligibleAssetTotal(input.positions, latest, input.retirementPlan.assetIds) : (breakdown?.spendable ?? 0) + planningAssetTotal(input.retirementPlan) : null;
     try {
-      fire = calculateRetirement(input.retirementPlan, starting, todayKey);
+      fire = calculateRetirement(input.retirementPlan ? { ...input.retirementPlan, deferredAssets: breakdown?.deferredAssets ?? [] } : null, starting, todayKey);
     } catch {
       fire = null;
     }
@@ -141,6 +151,7 @@ export function buildPersonalSnapshot(input: PersonalSnapshotInput): PersonalSna
     debtToIncome: debt.totalMonthlyDebtService != null && pulse.income > 0 ? (Number(debt.totalMonthlyDebtService) / pulse.income).toFixed(6) : null,
     investableAssets: money(investable),
     emergencyRunwayMonths: runway === null ? null : runway.toFixed(6),
+    emergencyFundMarked: emergencyAssets.length > 0,
     averageMonthlyEssentialSpending: money(essential.averageEssential),
     derived: {
       emergencyFundTarget3Months: essential.averageEssential == null ? null : money(essential.averageEssential * 3),

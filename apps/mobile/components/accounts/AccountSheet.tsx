@@ -1,15 +1,19 @@
 import { accountTypeLabels, categoryColors, findAccountNamed, type Account, type AccountType, type CreateAccountInput } from '@firebuddy/shared';
-import { Banknote, Building2, Check, CreditCard, Smartphone, Star, Trash2, WalletCards, type LucideIcon } from 'lucide-react-native';
+import { Banknote, Building2, Check, CreditCard, EllipsisVertical, Smartphone, WalletCards, type LucideIcon } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { radii, spacing, tint } from '@/constants/tokens';
+import { glyphColor, radii, spacing, tint } from '@/constants/tokens';
 import { useFireBuddy } from '@/lib/fire-buddy-store';
+import { usePrivacy } from '@/lib/privacy';
 import { useTheme } from '@/lib/theme';
 import { useResetWhen } from '@/hooks/use-reset-when';
+import { editSummaryLines } from '@/lib/edit-summary';
 
 import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { IconButton } from '../ui/IconButton';
 import { AppText } from '../ui/Text';
 import { TextField } from '../ui/TextField';
 
@@ -28,31 +32,39 @@ export interface AccountSheetProps {
   open: boolean;
   mode: 'add' | 'edit';
   initial?: Account | null;
-  /** Why Delete is withheld, from `useAccountUsage`; null means the account may be deleted. */
-  deleteBlockedReason?: string | null;
   onClose: () => void;
-  onSave: (input: CreateAccountInput) => void;
-  onDelete?: () => void;
-  /** Offered in edit mode for an account that is not already the default. */
-  onMakeDefault?: () => void;
+  onSave: (input: CreateAccountInput, openingDebtAmount?: string) => void;
+  /** Edit mode: opens the account's ⋯ menu (transfer, make default, delete) beside Close. */
+  onMore?: () => void;
+  allowedTypes?: readonly AccountType[];
 }
 
 /** Create or edit a payment account: type, name, optional last four digits and a colour. Balances are never stored. */
-export function AccountSheet({ open, mode, initial, deleteBlockedReason = null, onClose, onSave, onDelete, onMakeDefault }: AccountSheetProps) {
-  const { theme } = useTheme();
+export function AccountSheet({ open, mode, initial, onClose, onSave, onMore, allowedTypes = accountTypes }: AccountSheetProps) {
+  const { theme, scheme } = useTheme();
+  const { currency } = usePrivacy();
   const [name, setName] = useState('');
   const [type, setType] = useState<AccountType>('bank');
   const [color, setColor] = useState<string>(categoryColors[0]);
   const [lastFour, setLastFour] = useState('');
-  const [errors, setErrors] = useState<{ name?: string; lastFour?: string }>({});
-  const { accounts } = useFireBuddy();
+  const [openingDebt, setOpeningDebt] = useState('');
+  const [errors, setErrors] = useState<{ name?: string; lastFour?: string; openingDebt?: string }>({});
+  // Edit mode: a valid edit waits here while the "Save changes?" pop up lists it (owner, 29 Nov 2026).
+  const [pending, setPending] = useState<{ lines: string[]; input: CreateAccountInput } | null>(null);
+  const { accounts, transactions, positions, cardRepayments, accountTransfers } = useFireBuddy();
+  const typeLocked = Boolean(initial && (transactions.some((item) => item.accountId === initial.id)
+    || positions.some((item) => !item.isArchived && item.linkedAccountId === initial.id)
+    || cardRepayments.some((item) => item.cardAccountId === initial.id || item.payingAccountId === initial.id)
+    || accountTransfers.some((item) => item.fromAccountId === initial.id || item.toAccountId === initial.id)));
 
   useResetWhen(open, () => {
     setName(initial?.name ?? '');
-    setType(initial?.type ?? 'bank');
+    setType(initial?.type ?? (allowedTypes.includes('bank') ? 'bank' : allowedTypes[0]));
     setColor(initial?.color ?? categoryColors[0]);
     setLastFour(initial?.lastFour ?? '');
+    setOpeningDebt('');
     setErrors({});
+    setPending(null);
   });
 
   function save() {
@@ -60,28 +72,37 @@ export function AccountSheet({ open, mode, initial, deleteBlockedReason = null, 
     if (!name.trim()) next.name = 'Give the account a name.';
     else if (findAccountNamed(accounts, name, initial?.id)) next.name = `An account called ${findAccountNamed(accounts, name, initial?.id)!.name} already exists.`;
     if (lastFour && !/^\d{4}$/.test(lastFour)) next.lastFour = 'Enter exactly four digits, or leave this empty.';
+    if (mode === 'add' && type === 'credit_card' && openingDebt && (!/^\d+(\.\d{0,2})?$/.test(openingDebt) || Number(openingDebt) < 0)) next.openingDebt = 'Enter zero or a positive amount owed, or leave this empty.';
     if (Object.keys(next).length) {
       setErrors(next);
       return;
     }
-    onSave({ name: name.trim(), type, color, lastFour: lastFour || null });
+    const input: CreateAccountInput = { name: name.trim(), type, color, lastFour: lastFour || null };
+    if (mode === 'edit' && initial) {
+      const lines = editSummaryLines([
+        { label: 'Name', from: initial.name, to: input.name },
+        { label: 'Type', from: accountTypeLabels[initial.type], to: accountTypeLabels[type] },
+        { label: 'Last four digits', from: initial.lastFour ?? '', to: lastFour },
+        { label: 'Colour', from: initial.color === color ? '' : 'Old colour', to: initial.color === color ? '' : 'New colour' },
+      ]);
+      // Nothing changed: close without asking.
+      if (!lines.length) return onClose();
+      return setPending({ lines, input });
+    }
+    onSave(input, mode === 'add' && type === 'credit_card' ? openingDebt || undefined : undefined);
   }
 
-  const canDelete = mode === 'edit' && Boolean(onDelete) && !deleteBlockedReason;
-  const deleteHint = mode === 'edit' ? deleteBlockedReason : null;
-  const canMakeDefault = mode === 'edit' && Boolean(onMakeDefault) && initial && !initial.isDefault;
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
       title={mode === 'add' ? 'New account' : 'Edit account'}
-      description="A label for where money moves from. FireBuddy never stores balances or logs in to your bank."
+      description="An account for transactions. Balances stay on this device; FireBuddy never connects to your bank."
+      headerAction={mode === 'edit' && onMore ? <IconButton icon={EllipsisVertical} accessibilityLabel="More actions" tone="quiet" onPress={onMore} style={styles.more} /> : undefined}
       footer={(
         <View style={styles.footer}>
           <Button label={mode === 'add' ? 'Save account' : 'Save changes'} variant="primary" block onPress={save} />
-          {canMakeDefault ? <Button label="Make default" icon={Star} variant="secondary" block onPress={onMakeDefault} /> : null}
-          {canDelete ? <Button label="Delete account" icon={Trash2} variant="danger" block onPress={onDelete} /> : null}
         </View>
       )}
     >
@@ -89,14 +110,15 @@ export function AccountSheet({ open, mode, initial, deleteBlockedReason = null, 
         <View style={styles.field}>
           <AppText variant="label">Type</AppText>
           <View style={styles.typeGrid}>
-            {accountTypes.map((option) => {
+            {allowedTypes.map((option) => {
               const Icon = accountTypeIcons[option];
               const selected = type === option;
               return (
                 <Pressable
                   key={option}
                   accessibilityRole="radio"
-                  accessibilityState={{ selected }}
+                  accessibilityState={{ selected, disabled: typeLocked }}
+                  disabled={typeLocked}
                   onPress={() => setType(option)}
                   style={[styles.typeChip, { backgroundColor: selected ? theme.accentSoft : theme.surface, borderColor: selected ? theme.accent : theme.lineStrong }]}
                 >
@@ -127,6 +149,16 @@ export function AccountSheet({ open, mode, initial, deleteBlockedReason = null, 
           error={errors.lastFour}
           help="Shown beside the name so similar accounts are easy to tell apart."
         />
+        {mode === 'add' && type === 'credit_card' ? <TextField
+          label={`Amount owed now (${currency})`}
+          optional
+          value={openingDebt}
+          onChangeText={(text) => { setOpeningDebt(text.replace(/[^\d.]/g, '')); setErrors((current) => ({ ...current, openingDebt: undefined })); }}
+          placeholder="0.00"
+          keyboardType="decimal-pad"
+          error={errors.openingDebt}
+          help="Enter 0 to confirm nothing is owed. Leave blank to add a balance later in Wealth."
+        /> : null}
         <View style={styles.field}>
           <AppText variant="label">Colour</AppText>
           <View style={styles.swatches}>
@@ -149,20 +181,31 @@ export function AccountSheet({ open, mode, initial, deleteBlockedReason = null, 
         </View>
         <View style={[styles.preview, { backgroundColor: theme.surface2 }]}>
           <View style={[styles.previewIcon, { backgroundColor: tint(color, 0.18) }]}>
-            {(() => { const Icon = accountTypeIcons[type]; return <Icon size={20} color={color} strokeWidth={1.9} />; })()}
+            {(() => { const Icon = accountTypeIcons[type]; return <Icon size={20} color={glyphColor(color, scheme)} strokeWidth={1.9} />; })()}
           </View>
           <View style={styles.previewCopy}>
             <AppText variant="bodySemibold" numberOfLines={1}>{name.trim() || 'Account name'}</AppText>
             <AppText variant="caption" tone="ink2">{accountTypeLabels[type]}{lastFour.length === 4 ? ` ···· ${lastFour}` : ''}</AppText>
           </View>
         </View>
-        {deleteHint ? <AppText variant="caption" tone="ink2">{deleteHint}</AppText> : null}
       </View>
+      <ConfirmDialog
+        open={Boolean(pending)}
+        title="Save changes?"
+        message={pending?.lines.join('\n') ?? ''}
+        confirmLabel="Save"
+        tone="primary"
+        onCancel={() => setPending(null)}
+        onConfirm={() => { const input = pending?.input; setPending(null); if (input) onSave(input); }}
+      />
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
+  more: {
+    marginTop: -4,
+  },
   body: {
     gap: spacing.lg,
   },

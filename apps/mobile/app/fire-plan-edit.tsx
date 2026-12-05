@@ -1,5 +1,6 @@
 import {
   calendarMonth,
+  categoryColors,
   classifyWealthPosition,
   cpfBalancesFromWealth,
   cpfRetirementSum,
@@ -9,7 +10,8 @@ import {
   formatShortMonthLabel,
   getDeviceDateKey,
   groupThousands,
-  HOME_PRICES,
+  HOME_TYPES,
+  typicalHomePrice,
   homePriceIn,
   INSURANCE_CATEGORY_ID,
   latestSnapshotByPosition,
@@ -17,7 +19,10 @@ import {
   standardCpfLifePayout,
   toTodaysMoney,
   presetSpending,
+  planningAssetTotal,
   projectCpf,
+  retirementAssetBreakdown,
+  resolveAccountName,
   sanitizeAmountInput,
   validateRetirementPlan,
   type CpfRetirementSum,
@@ -33,7 +38,9 @@ import { useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/layout/Screen';
+import { AccountNameField, CpfAccountField, TypePicker, assetTypesFor, lockedHelp, typeLabel, type CpfAccount, type MobileAssetType } from '@/components/wealth/WealthSheets';
 import { ActionSheet } from '@/components/ui/ActionSheet';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
@@ -53,6 +60,11 @@ import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { usePrivacy } from '@/lib/privacy';
 import { useTheme } from '@/lib/theme';
 import { useRegion } from '@/lib/user-profile';
+import { CpfBalanceFields } from '@/components/fire/CpfBalanceFields';
+import { IncomeOutlookCard } from '@/components/fire/IncomeOutlookCard';
+import { SalaryFields } from '@/components/fire/SalaryFields';
+import { defaultLoanUntil, withLoanStart, editCpfBalance, type MobileRetirementPlan } from '@/lib/plan-inputs';
+import { incomeOutlook, salaryDraftFrom, salaryOutlook, salarySettingsFromDraft, type SalaryDraft } from '@/lib/salary-plan';
 
 // Checked against CPF Board, 10 Oct 2026 (PRD 6.6.1, 18 and 19): payouts start from 65 and may be
 // deferred to 70, about 34% more by 70 on CPF's own table; Escalating starts about 20% lower and
@@ -101,12 +113,11 @@ function missingFields(draft: Draft, singapore: boolean): Partial<Record<keyof D
   need('retirementAge', 0, blank(draft.retirementAge));
   need('endAge', 0, blank(draft.endAge));
   need('grossMonthly', 1, cpfMember && fromBalances(draft.cpfSource) && blank(draft.grossMonthly));
+  need('salaryIncrement', 1, draft.salaryGrowth === 'custom' && blank(draft.salaryIncrement));
   need('coastAge', 1, draft.fireType === 'coast' && blank(draft.coastAge));
   need('currentSpending', 1, ['lean', 'regular', 'fat'].includes(draft.fireType) && blank(draft.currentSpending));
   need('monthlySpending', 1, blank(draft.monthlySpending) || !(Number(draft.monthlySpending) > 0));
-  need('monthlyContribution', 2, blank(draft.monthlyContribution));
-  need('overrideAmount', 2, draft.useOverride && blank(draft.overrideAmount));
-  for (const key of ['oa', 'sa', 'ma'] as const) need(key, 4, cpfMember && draft.cpfSource === 'balances' && blank(draft[key]));
+  for (const key of ['oa', 'sa', 'ma'] as const) need(key, 4, cpfMember && (draft.cpfSource === 'balances' || (draft.cpfSource === 'wealth' && draft.cpfBalancesEdited)) && blank(draft[key]));
   need('cpfMonthlyPayout', 4, cpfMember && draft.cpfSource === 'typed' && blank(draft.cpfMonthlyPayout));
   need('beforeReturn', 5, blank(draft.beforeReturn));
   need('afterReturn', 5, draft.splitReturns && blank(draft.afterReturn));
@@ -120,7 +131,7 @@ function stepForError(message: string): number {
   if (/big cost|return/.test(text)) return LAST_STEP;
   if (/home loan/.test(text)) return 3;
   if (/birth|retire at|retirement age|retire before|plan through|plan can look|citizen|\bpr\b/.test(text)) return 0;
-  if (/spending|spend|healthcare|\bpay\b|bonus|barista|stop investing/.test(text)) return 1;
+  if (/spending|spend|healthcare|\bpay\b|bonus|salary|income ceiling|barista|stop investing/.test(text)) return 1;
   if (/portfolio|asset|investment|contribution/.test(text)) return 2;
   if (/cpf|income/.test(text)) return 4;
   return LAST_STEP;
@@ -141,10 +152,12 @@ function fieldsForError(message: string): (keyof Draft)[] {
     [/returns must be/, ['beforeReturn', 'afterReturn', 'inflation']],
     [/cpf payout and commencement/, ['cpfMonthlyPayout', 'cpfStartAge']],
     [/cpf balances come from/, ['cpfSource']],
-    [/portfolio total/, ['overrideAmount']],
     [/other income/, ['otherIncome']],
     [/stop investing/, ['coastAge']],
     [/yearly increase in your investment/, ['contributionGrowth']],
+    [/annual salary increment/, ['salaryIncrement']],
+    [/choose how your salary/, ['salaryGrowth']],
+    [/income ceiling age/, ['salaryRaisesStopAge']],
     [/big cost/, ['lumpSums']],
     [/insurance and healthcare/, ['insuranceAmount', 'medicalAmount', 'healthGrowth']],
     [/became a pr/, ['prSince']],
@@ -152,7 +165,7 @@ function fieldsForError(message: string): (keyof Draft)[] {
     [/spend now/, ['currentSpending']],
     [/oa, sa and ma balances/, ['oa', 'sa', 'ma']],
     [/home budget and downpayment/, ['homeBudget', 'oaDownpayment', 'cashUpfront']],
-    [/home loan/, ['oaHousing', 'buyAge', 'housingFrom', 'housingUntil']],
+    [/home loan/, ['oaHousing', 'cashHousing', 'buyAge', 'housingFrom', 'housingUntil']],
     [/barista/, ['baristaAmount', 'baristaUntilAge']],
   ];
   return rules.find(([pattern]) => pattern.test(text))?.[1] ?? [];
@@ -186,7 +199,7 @@ let incomeKeySeed = 0;
 const incomeKey = () => `income-${(incomeKeySeed += 1)}`;
 
 /** Text drafts for every editable plan value. Numbers are parsed once on save. */
-interface Draft {
+interface Draft extends SalaryDraft {
   birthMonth: string;
   retirementAge: string;
   endAge: string;
@@ -202,14 +215,12 @@ interface Draft {
   /** Off: one return for the whole plan (PRD 6.6.1, 1). */
   splitReturns: boolean;
   assetIds: string[];
-  useOverride: boolean;
-  overrideAmount: string;
-  /** Typed total only: on save, move it into a Wealth investment the plan then ticks (PRD 6.6.1, 36). */
-  addToWealth: boolean;
+  planningAssets: NonNullable<RetirementPlan['planningAssets']>;
   cpfPlan: RetirementPlan['cpfPlan'];
   cpfStartAge: string;
   cpfMonthlyPayout: string;
   cpfSource: CpfSource;
+  cpfBalancesEdited: boolean;
   cpfSum: CpfRetirementSum;
   /** Singapore residency (PRD 6.6.1, 22); `prSince` is a YYYY-MM from the year picker. */
   residency: NonNullable<RetirementPlan['residency']>;
@@ -225,6 +236,7 @@ interface Draft {
   ma: string;
   propertyStatus: NonNullable<RetirementPlan['property']>['status'];
   oaHousing: string;
+  cashHousing: string;
   /** A planned home (PRD 6.6.1, 31). */
   homeBudget: string;
   /** "Age you'll buy", typed; it sets the purchase year from the birth year (owner, 11 Oct 2026). */
@@ -307,9 +319,11 @@ function draftFrom(plan: RetirementPlan, today: string, activeAssetIds: readonly
     splitReturns: plan.beforeReturn !== plan.afterReturn,
     // A new plan starts from every Wealth asset that has a value; an existing one keeps its ticks.
     assetIds: fresh ? [...activeAssetIds] : plan.assetIds.filter((id) => activeAssetIds.includes(id)),
-    useOverride: plan.portfolioOverride !== null,
-    overrideAmount: String(plan.portfolioOverride?.amount ?? 0),
-    addToWealth: false,
+    // Older plans with a typed total keep that value as a selectable plan-only asset.
+    planningAssets: [
+      ...(plan.planningAssets ?? []).map((asset) => plan.portfolioOverride ? { ...asset, selected: false } : asset),
+      ...(plan.portfolioOverride ? [{ id: 'legacy-portfolio-total', name: 'Previous portfolio total', amount: plan.portfolioOverride.amount, selected: true }] : []),
+    ],
     // "Not sure" is saved as Standard marked assumed, so it reads back as "Not sure".
     cpfPlan: plan.cpfPlan === 'standard' && plan.provenance.cpfPlan === 'assumed' ? 'unknown' : plan.cpfPlan,
     cpfStartAge: String(plan.cpfStartAge),
@@ -318,10 +332,12 @@ function draftFrom(plan: RetirementPlan, today: string, activeAssetIds: readonly
     cpfSource: plan.cpfEstimate?.source === 'balances'
       ? (plan.cpfBalancesSource === 'wealth' ? 'wealth' : 'balances')
       : fresh ? (recorded.wealthCpf ? 'wealth' : 'balances') : plan.cpfEstimate || !(plan.cpfMonthlyPayout > 0) ? 'sum' : 'typed',
+    cpfBalancesEdited: (plan as MobileRetirementPlan).cpfBalancesEdited ?? false,
     cpfSum: plan.cpfEstimate?.sum ?? 'frs',
     residency: plan.residency ?? 'citizen',
     prSince: plan.prSinceYear ? `${plan.prSinceYear}-01` : '',
     grossMonthly: plan.pay ? String(plan.pay.grossMonthly) : '',
+    ...salaryDraftFrom(plan),
     hasBonus: (plan.pay?.bonusMonths ?? 0) > 0,
     bonusMonths: plan.pay?.bonusMonths ? String(plan.pay.bonusMonths) : '1',
     currentSpending: plan.currentSpending !== undefined ? String(plan.currentSpending) : recorded.spending !== null ? String(Math.round(recorded.spending)) : '',
@@ -330,12 +346,13 @@ function draftFrom(plan: RetirementPlan, today: string, activeAssetIds: readonly
     ma: plan.cpfBalances ? String(plan.cpfBalances.ma) : '',
     propertyStatus: plan.property?.status ?? 'none',
     oaHousing: String(plan.property?.oaMonthly ?? 0),
+    cashHousing: String(plan.property?.cashMonthly ?? 0),
     homeBudget: plan.property?.budget ? String(plan.property.budget) : '',
     buyAge: plan.property?.status === 'plan' && isMonth(plan.property.fromMonth) && isMonth(plan.birthMonth) ? String(Number(plan.property.fromMonth.slice(0, 4)) - Number(plan.birthMonth.slice(0, 4))) : '',
     oaDownpayment: plan.property?.oaDownpayment ? String(plan.property.oaDownpayment) : '',
     cashUpfront: plan.property?.cashUpfront ? String(plan.property.cashUpfront) : '',
     housingFrom: plan.property?.fromMonth || today.slice(0, 7),
-    housingUntil: plan.property?.untilMonth || '',
+    housingUntil: plan.property?.untilMonth || defaultLoanUntil(today, plan.property?.fromMonth),
     withdrawAt55: plan.cpfWithdrawAt55 ?? false,
     // A new plan starts from recorded insurance and health spending. An older plan's retirement
     // spending may already include it, so it starts at 0 rather than counting it twice.
@@ -363,7 +380,7 @@ function draftCpfPayout(draft: Draft): number {
 }
 
 /** Build the plan the shared engine validates. Provenance marks every value as typed by the person. */
-function planFrom(draft: Draft, base: RetirementPlan, today: string, singapore: boolean, wealthCpf: { oa: number; sa: number; ma: number } | null = null): RetirementPlan {
+function planFrom(draft: Draft, base: RetirementPlan, today: string, singapore: boolean, wealthCpf: { oa: number; sa: number; ma: number } | null = null): MobileRetirementPlan {
   const money = (value: string) => (value.trim() === '' ? NaN : Math.ceil(Number(value)));
   const rate = (value: string) => (value.trim() === '' ? NaN : Number(value) / 100);
   const whole = (value: string) => (value.trim() === '' ? NaN : Number(value));
@@ -409,9 +426,6 @@ function planFrom(draft: Draft, base: RetirementPlan, today: string, singapore: 
   const insurance = orZero(draft.insuranceAmount) / 12;
   const medical = orZero(draft.medicalAmount) / 12;
   const health = insurance + medical;
-  // A typed total is dated the day it is saved; an unchanged total keeps its date (PRD 6.6.1, 29).
-  const overrideAmount = money(draft.overrideAmount);
-  const overrideDate = base.portfolioOverride && base.portfolioOverride.amount === overrideAmount ? base.portfolioOverride.date : today.slice(0, 10);
   const owns = draft.propertyStatus !== 'none';
   const buying = draft.propertyStatus === 'plan';
   const homeMonth = buying ? buyMonth(draft) : draft.housingFrom;
@@ -419,7 +433,7 @@ function planFrom(draft: Draft, base: RetirementPlan, today: string, singapore: 
   // An unchanged cash amount keeps the month it was typed in, like any big cost.
   const savedHomeCash = (base.lumpSums ?? []).find((item) => item.label === HOME_CASH_LABEL);
   const spendingChanged = money(draft.monthlySpending) !== base.monthlySpending;
-  const keys = ['birthMonth', 'retirementMonth', 'endAge', 'monthlySpending', 'monthlyContribution', 'assetIds', 'portfolioOverride', 'cpfPlan', 'cpfStartAge', 'cpfMonthlyPayout', 'otherIncome', 'lumpSums', 'coastMonth', 'beforeReturn', 'afterReturn', 'inflation', 'contributionGrowth', 'residency', 'pay', 'currentSpending', 'cpfBalances', 'cpfBalancesSource', 'property', 'healthcare'];
+  const keys = ['birthMonth', 'retirementMonth', 'endAge', 'monthlySpending', 'monthlyContribution', 'assetIds', 'planningAssets', 'portfolioOverride', 'cpfPlan', 'cpfStartAge', 'cpfMonthlyPayout', 'otherIncome', 'lumpSums', 'coastMonth', 'beforeReturn', 'afterReturn', 'inflation', 'contributionGrowth', 'residency', 'pay', 'currentSpending', 'cpfBalances', 'cpfBalancesSource', 'property', 'healthcare'];
   return {
     ...base,
     version: 2,
@@ -431,9 +445,10 @@ function planFrom(draft: Draft, base: RetirementPlan, today: string, singapore: 
     fireType: draft.fireType,
     coastMonth: draft.fireType === 'coast' && Number.isInteger(whole(draft.coastAge)) && isMonth(draft.birthMonth) ? atAge(draft.birthMonth, whole(draft.coastAge)) : undefined,
     monthlySpending: money(draft.monthlySpending),
-    monthlyContribution: money(draft.monthlyContribution),
-    assetIds: draft.useOverride ? [] : draft.assetIds,
-    portfolioOverride: draft.useOverride ? { amount: overrideAmount, date: overrideDate } : null,
+    monthlyContribution: draft.monthlyContribution.trim() === '' ? 0 : money(draft.monthlyContribution),
+    assetIds: draft.assetIds,
+    planningAssets: draft.planningAssets,
+    portfolioOverride: null,
     // CPF LIFE is Singapore's; the general mode never assumes it. "Not sure" counts as Standard.
     cpfPlan: singapore ? (draft.cpfPlan === 'unknown' ? 'standard' : draft.cpfPlan) : 'unknown',
     cpfStartAge: whole(draft.cpfStartAge),
@@ -442,17 +457,20 @@ function planFrom(draft: Draft, base: RetirementPlan, today: string, singapore: 
     residency: singapore ? draft.residency : undefined,
     prSinceYear: singapore && draft.residency === 'pr' && isMonth(draft.prSince) ? Number(draft.prSince.slice(0, 4)) : undefined,
     pay: draft.grossMonthly.trim() === '' ? undefined : { grossMonthly: money(draft.grossMonthly), bonusMonths: draft.hasBonus ? Number(draft.bonusMonths || '0') : 0 },
+    ...salarySettingsFromDraft(draft),
     currentSpending: draft.currentSpending.trim() === '' ? undefined : money(draft.currentSpending),
-    // Balances stand as of today: read from Wealth (kept as a fallback; the phone re-reads Wealth on every run) or typed.
-    cpfBalances: byWealth
+    // Unedited balances follow Wealth; plan-only edits retain their own figures and date.
+    cpfBalancesEdited: byWealth && draft.cpfBalancesEdited,
+    cpfBalances: byWealth && !draft.cpfBalancesEdited
       ? (wealthCpf ? { ...wealthCpf, month: thisMonth } : base.cpfBalances)
       : byBalances && balancesTyped ? { oa: orZero(draft.oa), sa: orZero(draft.sa), ma: orZero(draft.ma), month: thisMonth } : undefined,
     cpfBalancesSource: byBalances ? (byWealth ? 'wealth' : 'typed') : undefined,
     property: {
       status: draft.propertyStatus,
       oaMonthly: owns && cpfMember ? orZero(draft.oaHousing) : 0,
+      cashMonthly: owns && !singapore ? orZero(draft.cashHousing) : 0,
       fromMonth: owns ? homeMonth : '',
-      untilMonth: owns && cpfMember ? draft.housingUntil : '',
+      untilMonth: owns && (cpfMember || !singapore) ? draft.housingUntil : '',
       ...(buying ? { budget: orZero(draft.homeBudget), oaDownpayment: cpfMember ? orZero(draft.oaDownpayment) : 0, cashUpfront } : {}),
     },
     cpfWithdrawAt55: byBalances ? draft.withdrawAt55 : undefined,
@@ -472,6 +490,8 @@ function planFrom(draft: Draft, base: RetirementPlan, today: string, singapore: 
     provenance: {
       ...base.provenance,
       ...Object.fromEntries(keys.map((key) => [key, 'user-entered'])),
+      salaryGrowth: 'user-entered', salaryIncrement: draft.salaryGrowth === 'custom' ? 'user-entered' : 'assumed',
+      salaryRaisesStopAge: 'user-entered',
       ...(spendingChanged ? { spendingMonth: 'user-entered' } : {}),
       ...(cpfMember && draft.cpfPlan === 'unknown' ? { cpfPlan: 'assumed' } : {}),
       ...(estimated ? { cpfMonthlyPayout: 'assumed' } : {}),
@@ -488,7 +508,7 @@ export default function FirePlanEditScreen() {
   const { theme } = useTheme();
   const { money, currency } = usePrivacy();
   const { isSingapore } = useRegion();
-  const { retirementPlan, positions, balanceSnapshots: snapshots, transactions, setRetirementPlan, addPosition, notify } = useFireBuddy();
+  const { retirementPlan, positions, accounts, balanceSnapshots: snapshots, transactions, setRetirementPlan, addPosition, addAccount, addSnapshot, notify } = useFireBuddy();
   const saving = useRef(false);
   const today = useMemo(() => getDeviceDateKey(), []);
   const base = retirementPlan;
@@ -511,17 +531,26 @@ export default function FirePlanEditScreen() {
   }, [transactions, today, wealthCpf.found]);
   const [draft, setDraft] = useState<Draft>(() => draftFrom(base ?? emptyPlan(today), today, base ? assets.map((item) => item.id) : valuedAssetIds, !base, recorded));
   const [error, setError] = useState<string | null>(null);
-  // With no valued assets in Wealth there is nothing to tick, so the total is typed straight away
-  // and the "Type my total myself" switch is hidden (owner, 13 Oct 2026).
-  const noAssets = valuedAssetIds.length === 0;
-  if (noAssets && !draft.useOverride) setDraft((current) => ({ ...current, useOverride: true }));
   const [picker, setPicker] = useState<'fire' | 'cpf' | 'cpfAge' | 'cpfSum' | 'cpfSource' | 'cpfFallback' | 'lump' | null>(null);
   const [showRequired, setShowRequired] = useState(false);
-  const [pricesOpen, setPricesOpen] = useState(false);
+  const [fillOpen, setFillOpen] = useState(false);
+  // True after "Fill it in for me" with dual income, so the figures read as this person's half.
+  const [homeShare, setHomeShare] = useState(false);
   const [openIncome, setOpenIncome] = useState<number | null>(null);
   const [openLump, setOpenLump] = useState<string | null>(null);
   const [step, setStep] = useState(0);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [assetSheetOpen, setAssetSheetOpen] = useState(false);
+  const [newAssetName, setNewAssetName] = useState('');
+  const [newAssetAmount, setNewAssetAmount] = useState('');
+  const [newAssetType, setNewAssetType] = useState<MobileAssetType>('cash');
+  const [newAssetIncludeInFi, setNewAssetIncludeInFi] = useState(true);
+  const [newAssetLocked, setNewAssetLocked] = useState(false);
+  const [newAssetEmergency, setNewAssetEmergency] = useState(false);
+  const [newAssetAccessAge, setNewAssetAccessAge] = useState('');
+  const [newAssetCpfAccount, setNewAssetCpfAccount] = useState<CpfAccount>('oa');
+  const [addToNetWorth, setAddToNetWorth] = useState(true);
+  const [assetError, setAssetError] = useState<string | null>(null);
   // Editing a saved plan can jump between steps and save from any of them (PRD 6.6.1, 28).
   const editing = Boolean(base);
 
@@ -529,7 +558,7 @@ export default function FirePlanEditScreen() {
     setError(null);
     setDraft((current) => ({ ...current, [key]: value }));
   };
-  const amountField = (key: 'retirementAge' | 'coastAge' | 'endAge' | 'monthlySpending' | 'monthlyContribution' | 'overrideAmount' | 'cpfMonthlyPayout' | 'beforeReturn' | 'afterReturn' | 'inflation' | 'baristaAmount' | 'baristaUntilAge' | 'baristaRaise' | 'contributionGrowth' | 'grossMonthly' | 'bonusMonths' | 'currentSpending' | 'oa' | 'sa' | 'ma' | 'oaHousing' | 'homeBudget' | 'oaDownpayment' | 'cashUpfront' | 'insuranceAmount' | 'medicalAmount' | 'healthGrowth') => (value: string) =>
+  const amountField = (key: 'retirementAge' | 'coastAge' | 'endAge' | 'monthlySpending' | 'monthlyContribution' | 'cpfMonthlyPayout' | 'beforeReturn' | 'afterReturn' | 'inflation' | 'baristaAmount' | 'baristaUntilAge' | 'baristaRaise' | 'contributionGrowth' | 'grossMonthly' | 'salaryIncrement' | 'bonusMonths' | 'currentSpending' | 'oa' | 'sa' | 'ma' | 'oaHousing' | 'cashHousing' | 'homeBudget' | 'oaDownpayment' | 'cashUpfront' | 'insuranceAmount' | 'medicalAmount' | 'healthGrowth') => (value: string) =>
     set(key)(sanitizeAmountInput(value));
   const income = (index: number, key: Exclude<keyof IncomeDraft, 'key'>) => (value: string) => {
     setError(null);
@@ -567,15 +596,35 @@ export default function FirePlanEditScreen() {
   }
 
   const fireType = FIRE_TYPES.find((item) => item.key === draft.fireType) ?? FIRE_TYPES[FIRE_TYPES.length - 1]!;
-  const tickedTotal = draft.assetIds.reduce((sum, id) => sum + Number(latest.get(id)?.amount ?? 0), 0);
-  const startingTotal = draft.useOverride ? Math.ceil(Number(draft.overrideAmount) || 0) : tickedTotal;
+  const retirementAgeForPay = Number(draft.retirementAge);
+  const salaryPreviewPlan: RetirementPlan = {
+    ...(base ?? emptyPlan(today)), ...salarySettingsFromDraft(draft), birthMonth: draft.birthMonth,
+    pay: { grossMonthly: Number(draft.grossMonthly), bonusMonths: draft.hasBonus ? Number(draft.bonusMonths) || 0 : 0 }, inflation: Number(draft.inflation) / 100,
+    residency: isSingapore ? draft.residency : undefined,
+    prSinceYear: isSingapore && draft.residency === 'pr' && isMonth(draft.prSince) ? Number(draft.prSince.slice(0, 4)) : undefined,
+  };
+  const payAfterCpf = isSingapore && draft.residency !== 'foreigner';
+  // The same Income outlook the Planner shows, at the retirement age typed (the Planner uses its
+  // earliest realistic date, which needs the saved plan).
+  const payStopMonth = isMonth(draft.birthMonth) && Number.isInteger(retirementAgeForPay) && retirementAgeForPay > 0 && retirementAgeForPay <= 100
+    ? atAge(draft.birthMonth, retirementAgeForPay) : null;
+  const projectedIncome = draft.grossMonthly.trim() !== '' && draft.inflation.trim() !== '' && payStopMonth
+    ? incomeOutlook(salaryPreviewPlan, today, payStopMonth, { isSingapore: payAfterCpf })
+    : null;
+  const selectedBalances = retirementAssetBreakdown(positions, latest, draft.assetIds, draft.birthMonth, today);
+  const startingTotal = (selectedBalances?.spendable ?? 0) + planningAssetTotal(draft);
+  const waitingTotal = selectedBalances?.deferredAssets.reduce((sum, item) => sum + item.amount, 0) ?? 0;
   // CPF counts for a Singapore citizen or PR (PRD 6.6.1, 22); every plan type counts, "Not sure" as Standard.
+  const visibleCpfBalances = draft.cpfSource === 'wealth' && !draft.cpfBalancesEdited && wealthCpf.found
+    ? { oa: String(wealthCpf.oa), sa: String(wealthCpf.sa), ma: String(wealthCpf.ma) }
+    : { oa: draft.oa, sa: draft.sa, ma: draft.ma };
   const cpfMember = isSingapore && draft.residency !== 'foreigner';
   // The CPF projection for the draft as typed (PRD 6.6.1, 24); null until it has enough to go on.
   const cpfProjection = useMemo(() => {
     if (!cpfMember || !fromBalances(draft.cpfSource)) return null;
     const preview = planFrom(draft, base ?? emptyPlan(today), today, true, wealthCpf.found ? wealthCpf : null);
     if (!preview.cpfBalances || !isMonth(preview.retirementMonth) || !Number.isInteger(preview.cpfStartAge) || !Number.isFinite(preview.inflation)) return null;
+    if (preview.pay && !salaryOutlook(preview, today, preview.retirementMonth)) return null;
     if (![preview.cpfBalances.oa, preview.cpfBalances.sa, preview.cpfBalances.ma].every((value) => Number.isFinite(value) && value >= 0)) return null;
     try {
       return projectCpf(preview, today, draft.cpfSum);
@@ -592,7 +641,8 @@ export default function FirePlanEditScreen() {
   function oaForHome(next: Draft): number | null {
     const preview = planFrom({ ...next, oaDownpayment: '0' }, base ?? emptyPlan(today), today, true, wealthCpf.found ? wealthCpf : null);
     try {
-      const ready = preview.cpfBalances && isMonth(preview.retirementMonth) && Number.isInteger(preview.cpfStartAge) && Number.isFinite(preview.inflation);
+      const ready = preview.cpfBalances && isMonth(preview.retirementMonth) && Number.isInteger(preview.cpfStartAge) && Number.isFinite(preview.inflation)
+        && (!preview.pay || salaryOutlook(preview, today, preview.retirementMonth) !== null);
       const projected = ready ? projectCpf(preview, today, next.cpfSum)?.oaAtPurchase ?? null : null;
       if (projected !== null && preview.property) {
         return projected / (1 + preview.inflation) ** Math.max(0, (monthIndex(preview.property.fromMonth) - monthIndex(today.slice(0, 7))) / 12);
@@ -600,6 +650,7 @@ export default function FirePlanEditScreen() {
     } catch {
       // Falls back to today's OA below.
     }
+    if (next.cpfSource === 'wealth' && next.cpfBalancesEdited) return Number(next.oa);
     if (wealthCpf.found) return wealthCpf.oa;
     return next.oa.trim() !== '' && Number.isFinite(Number(next.oa)) ? Number(next.oa) : null;
   }
@@ -623,7 +674,7 @@ export default function FirePlanEditScreen() {
       oaDownpayment: String(fromOa),
       cashUpfront: String(downpayment - fromOa),
       oaHousing: String(Math.round(guide.monthly)),
-      housingUntil: isMonth(bought) ? `${Number(bought.slice(0, 4)) + 25}-01` : next.housingUntil,
+      housingUntil: isMonth(bought) ? defaultLoanUntil(today, bought) : next.housingUntil,
     };
   }
 
@@ -634,7 +685,7 @@ export default function FirePlanEditScreen() {
     setDraft((current) => {
       const next = { ...current, buyAge: age };
       const now = isMonth(current.birthMonth) ? Number(today.slice(0, 4)) - Number(current.birthMonth.slice(0, 4)) : null;
-      return now !== null && Number(age) >= now && Number(age) <= 100 ? withHomeGuide({ ...next, housingFrom: buyMonth(next) }) : next;
+      return now !== null && Number(age) >= now && Number(age) <= 100 ? withHomeGuide(withLoanStart(next, buyMonth(next), today)) : next;
     });
   }
   const birthYear = isMonth(draft.birthMonth) ? Number(draft.birthMonth.slice(0, 4)) : null;
@@ -681,7 +732,7 @@ export default function FirePlanEditScreen() {
   function problem(): { message: string; step: number; required?: boolean } | null {
     const blanks = Object.values(missing);
     if (blanks.length) return { message: 'Fill in the fields marked Required.', step: Math.min(...blanks), required: true };
-    if (cpfMember && draft.cpfSource === 'wealth' && !wealthCpf.found) {
+    if (cpfMember && draft.cpfSource === 'wealth' && !draft.cpfBalancesEdited && !wealthCpf.found) {
       return { message: 'Choose OA, SA or MA on your CPF positions in Wealth, or type your own figures.', step: 4 };
     }
     const plan = planFrom(draft, base ?? emptyPlan(today), today, isSingapore, wealthCpf.found ? wealthCpf : null);
@@ -693,8 +744,8 @@ export default function FirePlanEditScreen() {
     if (draft.fireType === 'barista' && !plan.otherIncome.some((item) => item.source === 'barista')) {
       return { message: 'For Barista FIRE, enter your part-time income and the age it stops, after your retirement age.', step: 1 };
     }
-    if (!plan.portfolioOverride && plan.assetIds.some((id) => !assets.some((asset) => asset.id === id) || !latest.has(id))) {
-      return { message: 'Every ticked asset needs a dated value in Wealth, or type your total instead.', step: 2 };
+    if (plan.assetIds.some((id) => !assets.some((asset) => asset.id === id) || !latest.has(id))) {
+      return { message: 'Every selected Wealth asset needs a dated value. Add one in Wealth or untick that asset.', step: 2 };
     }
     return null;
   }
@@ -727,8 +778,65 @@ export default function FirePlanEditScreen() {
     goTo(0);
   }
 
+  /** Add a dated Wealth asset or a planner-only asset, then select it for this FIRE plan. */
+  function addNewAsset() {
+    const name = newAssetType === 'cpf' && addToNetWorth
+      ? `CPF ${newAssetCpfAccount.toUpperCase()}` : newAssetName.trim();
+    const amount = Number(newAssetAmount);
+    if (!name) return setAssetError('Give this asset a name.');
+    if (!newAssetAmount.trim() || !Number.isFinite(amount) || amount < 0 || amount > 99999999) return setAssetError('Enter a value from 0 to 99,999,999.');
+    if (addToNetWorth && newAssetType === 'retirement_account' && (!/^\d+$/.test(newAssetAccessAge) || Number(newAssetAccessAge) < 18 || Number(newAssetAccessAge) > 100)) return setAssetError('Enter an access age from 18 to 100.');
+    if (!addToNetWorth && draft.planningAssets.length >= 20) return setAssetError('This plan can hold up to 20 plan-only assets.');
+    if (addToNetWorth) {
+      const snapshot = { valueDate: today, amount: amount.toFixed(2) };
+      const existingCpf = newAssetType === 'cpf' ? positions.find((item) => !item.isArchived && item.positionType === 'cpf' && item.cpfAccount === newAssetCpfAccount) : null;
+      let positionId: string;
+      if (existingCpf) {
+        addSnapshot(existingCpf.id, snapshot);
+        positionId = existingCpf.id;
+      } else {
+        let accountId: string | null = null;
+        if (newAssetType === 'cash') {
+          const followed = positions.filter((item) => !item.isArchived && item.linkedAccountId).map((item) => item.linkedAccountId!);
+          const resolution = resolveAccountName(accounts, name, followed);
+          if (resolution.kind === 'blank') return setAssetError('Give this account a name.');
+          if (resolution.kind === 'taken') return setAssetError(`${resolution.account.name} is already in Wealth. Edit that row instead.`);
+          accountId = resolution.kind === 'link' ? resolution.account.id : addAccount({ name: resolution.name, type: 'bank', color: categoryColors[0] }).id;
+        }
+        const positionType = newAssetType === 'retirement_account' ? 'other' : newAssetType;
+        const position = addPosition({
+          name, positionKind: 'asset', positionType,
+          ...classifyWealthPosition(positionType, newAssetLocked || newAssetType === 'retirement_account'),
+          includeInFi: newAssetIncludeInFi,
+          isEmergencyFund: newAssetType === 'cash' && !newAssetLocked && newAssetEmergency,
+          currency, linkedAccountId: accountId,
+          retirementAccount: newAssetType === 'retirement_account' ? { accessAge: Number(newAssetAccessAge) } : null,
+          cpfAccount: newAssetType === 'cpf' ? newAssetCpfAccount : null,
+        }, snapshot);
+        positionId = position.id;
+      }
+      setDraft((current) => ({ ...current, assetIds: newAssetIncludeInFi && !current.assetIds.includes(positionId) ? [...current.assetIds, positionId] : current.assetIds }));
+    } else {
+      const asset = { id: `plan-asset-${Date.now()}-${Math.floor(Math.random() * 1e6)}`, name, amount, selected: true, type: newAssetType };
+      setDraft((current) => ({ ...current, planningAssets: [...current.planningAssets, asset] }));
+    }
+    setAssetSheetOpen(false);
+    setNewAssetName('');
+    setNewAssetAmount('');
+    setNewAssetType('cash');
+    setNewAssetIncludeInFi(true);
+    setNewAssetLocked(false);
+    setNewAssetEmergency(false);
+    setNewAssetAccessAge('');
+    setNewAssetCpfAccount('oa');
+    setAddToNetWorth(true);
+    setAssetError(null);
+    setError(null);
+    notify(addToNetWorth ? `${name} added to Wealth${newAssetIncludeInFi ? ' and your plan' : ''}.` : `${name} added to this plan only.`);
+  }
+
   function save() {
-    // One save per visit: a double press must not add the typed total to Wealth twice.
+    // One save per visit keeps the saved plan and notification consistent.
     if (saving.current) return;
     const found = problem();
     if (found) {
@@ -737,18 +845,8 @@ export default function FirePlanEditScreen() {
       setError(found.message);
       return;
     }
-    // A typed total moved into Wealth becomes an ordinary investment the plan ticks, so the plan
-    // and net worth follow one figure from then on (PRD 6.6.1, 36).
     saving.current = true;
-    let final = draft;
-    if (draft.useOverride && draft.addToWealth) {
-      const position = addPosition(
-        { name: isSingapore ? 'Net worth excluding CPF (from FIRE plan)' : 'Net worth (from FIRE plan)', positionKind: 'asset', positionType: 'other', ...classifyWealthPosition('other', false), includeInFi: true, isEmergencyFund: false, currency: 'SGD', linkedAccountId: null },
-        { valueDate: today.slice(0, 10), amount: Math.ceil(Number(draft.overrideAmount)).toFixed(2) },
-      );
-      final = { ...draft, useOverride: false, addToWealth: false, assetIds: [position.id] };
-    }
-    const plan = planFrom(final, base ?? emptyPlan(today), today, isSingapore, wealthCpf.found ? wealthCpf : null);
+    const plan = planFrom(draft, base ?? emptyPlan(today), today, isSingapore, wealthCpf.found ? wealthCpf : null);
     setRetirementPlan(plan);
     // A first plan is set up; an existing one is recalculated.
     notify(editing ? 'Plan saved. Your projection has been recalculated.' : 'Plan saved. Your FIRE plan is ready.');
@@ -800,30 +898,41 @@ export default function FirePlanEditScreen() {
       {step === 1 ? (
       <>
       <Card>
-        <CardHeader title="Your pay and spending now" info="These stay on your phone. Your pay sets your CPF contributions and shows what saving more would do; your spending now is the base for Lean, Regular and Fat FIRE." />
+        <CardHeader title="Your pay and spending now" info={isSingapore ? "These stay on your phone. Your pay sets your CPF contributions and shows what saving more would do; your spending now is the base for Lean, Regular and Fat FIRE." : "These stay on your phone. Your pay shows what saving more would do; your spending now is the base for Lean, Regular and Fat FIRE."} />
         <View style={styles.form}>
           <TextField
-            label={`Gross monthly pay before CPF (${currency})`}
+            label={isSingapore ? `Gross monthly pay before CPF (${currency})` : `Gross monthly pay (${currency})`}
             optional={missing.grossMonthly === undefined && !(cpfMember && fromBalances(draft.cpfSource))}
             error={req('grossMonthly')}
-            help={recorded.takeHome ? `You record about ${money(recorded.takeHome, 0)} a month in Salary, after CPF.` : undefined}
+            help={recorded.takeHome ? isSingapore ? `You record about ${money(recorded.takeHome, 0)} a month in Salary, after CPF.` : `You record about ${money(recorded.takeHome, 0)} a month in Salary.` : undefined}
             value={groupThousands(draft.grossMonthly)}
             onChangeText={amountField('grossMonthly')}
             keyboardType="decimal-pad"
           />
+          <SalaryFields value={draft} inflation={draft.inflation} error={req} onChange={(updates) => { setError(null); setDraft((current) => ({ ...current, ...updates })); }} />
           <ToggleRow label="I get a bonus" value={draft.hasBonus} onChange={set('hasBonus')} />
           {draft.hasBonus ? (
             <TextField error={req('bonusMonths')} label="Bonus, in months of pay" info="A typical year’s bonus, including the 13th month if you get one." value={draft.bonusMonths} onChangeText={amountField('bonusMonths')} keyboardType="decimal-pad" />
+          ) : null}
+          {projectedIncome && payStopMonth ? (
+            <IncomeOutlookCard compact outlook={projectedIncome} year={payStopMonth.slice(0, 4)} isSingapore={payAfterCpf} />
           ) : null}
           <TextField
             label={`Spending now per month (${currency})`}
             error={req('currentSpending')}
             info="What you spend in a month today, leaving out insurance and healthcare: they have their own line."
-            help={recorded.spending !== null ? `From your records: about ${money(recorded.spending, 0)} a month.` : undefined}
             value={groupThousands(draft.currentSpending)}
             onChangeText={amountField('currentSpending')}
             keyboardType="decimal-pad"
           />
+          {/* Your recorded average, one tap to use it (owner, 25 Nov 2026). */}
+          {recorded.spending !== null && recorded.spending > 0 ? (
+            <Chip
+              label={`Your average: ${money(Math.round(recorded.spending), 0)} a month. Tap to use`}
+              tone="accent"
+              onPress={() => amountField('currentSpending')(String(Math.round(recorded.spending!)))}
+            />
+          ) : null}
         </View>
       </Card>
 
@@ -852,9 +961,8 @@ export default function FirePlanEditScreen() {
             </View>
           ) : null}
           <TextField
-            label={`Retirement spending a month (${currency})`}
+            label={`How much you will spend per month in retirement (${currency})`}
             error={req('monthlySpending')}
-            info="In today’s money. Leave out insurance and healthcare: they have their own line below. Lean, Regular and Fat FIRE work this out from your spending now."
             value={groupThousands(draft.monthlySpending)}
             onChangeText={(value) => {
               setError(null);
@@ -900,25 +1008,14 @@ export default function FirePlanEditScreen() {
       <Card>
         <CardHeader
           title="What you have today"
-          subtitle={draft.useOverride ? `Starting from ${money(startingTotal, 0)}, your own total` : `Starting from ${money(startingTotal, 0)} across ${draft.assetIds.length} asset${draft.assetIds.length === 1 ? '' : 's'}`}
+          subtitle={`${money(startingTotal, 0)} available now${waitingTotal > 0 ? ` · ${money(waitingTotal, 0)} in retirement accounts later` : ''}`}
         />
         <View style={styles.form}>
-          {draft.useOverride ? (
-            <>
-              <TextField
-                label={isSingapore ? `My total net worth today, excluding CPF (${currency})` : `My total net worth today (${currency})`}
-                info={isSingapore ? 'Everything you own minus what you owe, leaving out CPF: your plan counts CPF on its own.' : 'Everything you own minus what you owe.'}
-                error={req('overrideAmount')} value={groupThousands(draft.overrideAmount)} onChangeText={amountField('overrideAmount')} keyboardType="decimal-pad" />
-              <View>
-                <CheckboxRow checked={draft.addToWealth} onChange={set('addToWealth')} accessibilityLabel="Also add this to Wealth">Also add this to Wealth</CheckboxRow>
-                <AppText variant="caption" tone="ink3">Counts in your net worth and updates when you update Wealth.</AppText>
-              </View>
-            </>
-          ) : assets.length ? (
+          {assets.length || draft.planningAssets.length ? (
             <View style={styles.block}>
               <View style={styles.infoLine}>
-                <AppText variant="caption" tone="ink2" style={styles.grow}>Your assets in Wealth</AppText>
-                <InfoButton title="Your assets in Wealth" body="Untick any you will not spend in retirement, such as your home." />
+                <AppText variant="caption" tone="ink2" style={styles.grow}>Assets for this plan</AppText>
+                <InfoButton title="Assets for this plan" body="Untick any you will not spend in retirement, such as your home. Assets marked plan only do not change net worth." />
               </View>
               {assets.map((asset) => {
                 const value = latest.get(asset.id);
@@ -926,23 +1023,34 @@ export default function FirePlanEditScreen() {
                   <ToggleRow
                     key={asset.id}
                     label={asset.name}
-                    help={value ? `${money(Number(value.amount), 0)} recorded ${value.valueDate}` : 'No dated value yet: add one in Wealth to count it'}
+                    help={value ? `${money(Number(value.amount), 0)} recorded ${value.valueDate}${asset.retirementAccount ? ` · available from age ${asset.retirementAccount.accessAge}` : ''}` : 'No dated value yet: add one in Wealth to count it'}
                     value={draft.assetIds.includes(asset.id)}
                     disabled={!value}
                     onChange={(next) => set('assetIds')(next ? [...draft.assetIds, asset.id] : draft.assetIds.filter((id) => id !== asset.id))}
                   />
                 );
               })}
+              {draft.planningAssets.map((asset) => (
+                <View key={asset.id} style={styles.block}>
+                  <ToggleRow
+                    label={asset.name}
+                    help={`${money(asset.amount, 0)} · ${asset.type ? typeLabel(asset.type) : 'Asset'} · Plan only, not in net worth`}
+                    value={asset.selected}
+                    onChange={(selected) => setDraft((current) => ({ ...current, planningAssets: current.planningAssets.map((item) => item.id === asset.id ? { ...item, selected } : item) }))}
+                  />
+                  <Button label="Remove" variant="text" size="compact" style={styles.linkButton} onPress={() => setDraft((current) => ({ ...current, planningAssets: current.planningAssets.filter((item) => item.id !== asset.id) }))} />
+                </View>
+              ))}
             </View>
           ) : null}
-          {noAssets ? null : <ToggleRow label="Type my total myself" info="Use one figure instead of your Wealth assets." value={draft.useOverride} onChange={set('useOverride')} />}
+          <Button label="Add asset" icon={Plus} variant="secondary" block onPress={() => setAssetSheetOpen(true)} />
         </View>
       </Card>
 
       <Card>
         <CardHeader title="Investing each month" />
         <View style={styles.form}>
-          <TextField label={`Monthly investment (${currency})`} error={req('monthlyContribution')} info="What you add to your investments each month until you retire." value={groupThousands(draft.monthlyContribution)} onChangeText={amountField('monthlyContribution')} keyboardType="decimal-pad" />
+          <TextField label={`Monthly investment (${currency})`} optional error={req('monthlyContribution')} info="What you add to your investments each month until you retire. Leave blank if you do not invest monthly." value={groupThousands(draft.monthlyContribution)} onChangeText={amountField('monthlyContribution')} keyboardType="decimal-pad" />
           <TextField error={req('contributionGrowth')}
             label="Increase it each year (%)"
             optional
@@ -969,7 +1077,8 @@ export default function FirePlanEditScreen() {
               onChange={set('propertyStatus')}
             />
           </View>
-          {draft.propertyStatus === 'plan' || (cpfMember && draft.propertyStatus === 'own') ? (
+          {draft.propertyStatus === 'plan' && isSingapore ? <Button label="Fill it in for me" variant="secondary" size="compact" icon={Calculator} onPress={() => setFillOpen(true)} style={styles.fillButton} /> : null}
+          {draft.propertyStatus === 'plan' || ((cpfMember || !isSingapore) && draft.propertyStatus === 'own') ? (
             <View style={styles.paired}>
               {draft.propertyStatus === 'plan' ? (
                 <TextField
@@ -983,9 +1092,9 @@ export default function FirePlanEditScreen() {
                   style={styles.pairedField}
                 />
               ) : (
-                <YearField error={req('housingFrom')} label="Loan from" value={draft.housingFrom} onChange={set('housingFrom')} style={styles.pairedField} />
+                <YearField error={req('housingFrom')} label="Loan from" value={draft.housingFrom} onChange={(value) => { setError(null); setDraft((current) => withLoanStart(current, value, today)); }} style={styles.pairedField} />
               )}
-              {cpfMember ? <YearField error={req('housingUntil')} label="Loan until" info="The first year you no longer pay." value={draft.housingUntil} onChange={set('housingUntil')} style={styles.pairedField} /> : null}
+              {cpfMember || !isSingapore ? <YearField error={req('housingUntil')} label="Loan until" placeholder={`e.g. ${defaultLoanUntil(today, draft.housingFrom).slice(0, 4)}`} info="The first year you no longer pay. Defaults to 25 years from now or your future loan start; adjust to your loan." value={draft.housingUntil} onChange={set('housingUntil')} style={styles.pairedField} /> : null}
             </View>
           ) : null}
           {/* Under the pair, not the age box, so both boxes stay level. */}
@@ -997,12 +1106,13 @@ export default function FirePlanEditScreen() {
               <TextField
                 label={`Home budget (${currency})`}
                 optional
-                info="What you expect to pay for the home, in today’s money. FireBuddy fills in the figures below from it: a 25% downpayment, from your OA as far as it goes and the rest in cash, then a 25-year HDB loan at 2.6% paid from OA. Change any of them."
+                info={isSingapore ? "What you expect to pay for the home, in today’s money. FireBuddy fills in the figures below from it: a 25% downpayment, from your OA as far as it goes and the rest in cash, then a 25-year HDB loan at 2.6% paid from OA. Change any of them." : "What you expect to pay for the home, in today’s money. FireBuddy uses a 25% downpayment as a rough starting point. Change it to match your local costs and financing."}
                 help={Number(draft.homeBudget) > 0 && cpfMember && oaForHome(draft) === null ? 'Add your CPF balances in Retirement income to check your OA covers the downpayment.' : undefined}
                 error={req('homeBudget')}
                 value={groupThousands(draft.homeBudget)}
                 onChangeText={(text) => {
                   setError(null);
+                  setHomeShare(false);
                   setDraft((current) => withHomeGuide({ ...current, homeBudget: sanitizeAmountInput(text) }));
                 }}
                 keyboardType="decimal-pad"
@@ -1010,28 +1120,23 @@ export default function FirePlanEditScreen() {
               {cpfMember ? (
                 <TextField error={req('oaDownpayment')} label={`Downpayment from OA (${currency})`} optional info="CPF OA used for the downpayment. It comes out of your OA in the year you buy." value={groupThousands(draft.oaDownpayment)} onChangeText={amountField('oaDownpayment')} keyboardType="decimal-pad" />
               ) : null}
-              <TextField error={req('cashUpfront')} label={`Cash upfront (${currency})`} optional info="Cash for the downpayment and renovation, in today’s money: any downpayment not from CPF, plus renovation and furniture. It’s taken from your investments in the year you buy." help={Number(draft.homeBudget) > 0 ? 'Add renovation and furniture on top.' : undefined} value={groupThousands(draft.cashUpfront)} onChangeText={amountField('cashUpfront')} keyboardType="decimal-pad" />
+              <TextField error={req('cashUpfront')} label={`Cash upfront (${currency})`} optional info={isSingapore ? "Cash for the downpayment and renovation, in today’s money: any downpayment not from CPF, plus renovation and furniture. It’s taken from your investments in the year you buy." : "Cash for the downpayment, renovation and furniture, in today’s money. It is taken from your investments in the year you buy."} help={Number(draft.homeBudget) > 0 ? 'Add renovation and furniture on top.' : undefined} value={groupThousands(draft.cashUpfront)} onChangeText={amountField('cashUpfront')} keyboardType="decimal-pad" />
             </>
           ) : null}
           {cpfMember && draft.propertyStatus !== 'none' ? (
             <TextField error={req('oaHousing')} label={`Monthly home loan (${currency})`} info="Paid from your CPF OA, so that money doesn’t grow in CPF. Leave 0 if you pay it in cash." value={groupThousands(draft.oaHousing)} onChangeText={amountField('oaHousing')} keyboardType="decimal-pad" />
           ) : null}
-          {draft.propertyStatus === 'plan' && isSingapore ? (
-            <HomePrices
-              open={pricesOpen}
-              onToggle={() => setPricesOpen((value) => !value)}
-              thisYear={Number(today.slice(0, 4))}
-              inflation={Number(draft.inflation) / 100 || 0}
-              money={(value) => money(value, 0)}
-            />
+          {!isSingapore && draft.propertyStatus !== 'none' ? (
+            <TextField error={req('cashHousing')} label={`Monthly mortgage payment (${currency})`} info="Enter the cash payment until the loan ends. The plan adds it to retirement costs during those years, so leave it out of your regular retirement spending figure." value={groupThousands(draft.cashHousing)} onChangeText={amountField('cashHousing')} keyboardType="decimal-pad" />
           ) : null}
+          {homeShare ? <AppText variant="caption" tone="ink2">Your half of the home, for dual income.</AppText> : null}
         </View>
       </Card>
       ) : null}
 
       {step === 4 ? (
       <Card>
-        <CardHeader title="Retirement income" info="CPF LIFE and other income are in the money of the year each payment starts, as the CPF LIFE estimator shows them." />
+        <CardHeader title="Retirement income" info={isSingapore ? "CPF LIFE and other income are in the money of the year each payment starts, as the CPF LIFE estimator shows them." : "Pension and other income are in the money of the year each payment starts."} />
         <View style={styles.form}>
           {cpfMember ? (
             <>
@@ -1042,27 +1147,23 @@ export default function FirePlanEditScreen() {
               ) : null}
               {fromBalances(draft.cpfSource) ? (
                 <>
-                  {draft.cpfSource === 'wealth' && !wealthCpf.found ? (
+                  {draft.cpfSource === 'wealth' && !draft.cpfBalancesEdited && !wealthCpf.found ? (
                     <AppText variant="caption" tone="warning">
                       {wealthCpf.untagged ? 'Your CPF positions in Wealth need an account. Open each one in Wealth and choose OA, SA or MA.' : 'No CPF in Wealth yet. Add your OA, SA and MA in Wealth, or type your own figures.'}
                     </AppText>
                   ) : null}
-                  {(['oa', 'sa', 'ma'] as const).map((key) => {
-                    const fromWealth = draft.cpfSource === 'wealth';
-                    return (
-                      <TextField
-                        key={key}
-                        label={`${key.toUpperCase()} (${currency})`}
-                        info={key === 'oa' ? (fromWealth ? 'From your CPF positions in Wealth. Update them there.' : 'Today’s balances, from the CPF app.') : undefined}
-                        value={groupThousands(fromWealth ? (wealthCpf.found ? String(Math.round(wealthCpf[key])) : '') : draft[key])}
-                        onChangeText={amountField(key)}
-                        editable={!fromWealth}
-                        error={req(key)}
-                        keyboardType="decimal-pad"
-                        style={styles.halfField}
-                      />
-                    );
-                  })}
+                  <CpfBalanceFields
+                    value={visibleCpfBalances}
+                    currency={currency}
+                    fromWealth={draft.cpfSource === 'wealth' && !draft.cpfBalancesEdited}
+                    error={req}
+                    onChange={(key, value) => {
+                      setError(null);
+                      setDraft((current) => current.cpfSource === 'wealth'
+                        ? editCpfBalance(current, visibleCpfBalances, key, value)
+                        : { ...current, [key]: value });
+                    }}
+                  />
                 </>
               ) : null}
               <View style={styles.paired}>
@@ -1101,6 +1202,7 @@ export default function FirePlanEditScreen() {
 
           <View style={styles.block}>
             <AppText variant="bodySemibold">{isSingapore ? 'Other income' : 'Pension and other income'}</AppText>
+            {!isSingapore ? <AppText variant="caption" tone="ink2">Use this for regular payments. If you included the same retirement account balance in Wealth, do not enter its withdrawals again as income.</AppText> : null}
             {draft.otherIncome.length === 0 ? <AppText variant="caption" tone="ink2">Rental, a pension, part-time work.</AppText> : null}
             {draft.otherIncome.map((item, index) => {
               const expanded = openIncome === index;
@@ -1233,6 +1335,47 @@ export default function FirePlanEditScreen() {
         </View>
       ) : null}
 
+      <HomeFillSheet
+        open={fillOpen}
+        onClose={() => setFillOpen(false)}
+        thisYear={Number(today.slice(0, 4))}
+        inflation={Number(draft.inflation) / 100 || 0}
+        money={(value) => money(value, 0)}
+        onFill={(budget, dual) => {
+          setError(null);
+          setHomeShare(dual);
+          setDraft((current) => withHomeGuide({ ...current, homeBudget: String(budget) }));
+          setFillOpen(false);
+        }}
+      />
+      <BottomSheet
+        open={assetSheetOpen}
+        onClose={() => setAssetSheetOpen(false)}
+        title="Add an asset"
+        footer={<Button label="Add asset" variant="primary" block onPress={addNewAsset} />}
+      >
+        <View style={styles.form}>
+          <TypePicker label="Account type" kind="asset" value={newAssetType} options={assetTypesFor(isSingapore)} onChange={(value) => { setNewAssetType(value); setNewAssetEmergency(false); setAssetError(null); }} />
+          {addToNetWorth && newAssetType === 'cpf'
+            ? <CpfAccountField value={newAssetCpfAccount} onChange={setNewAssetCpfAccount} />
+            : addToNetWorth && newAssetType === 'cash'
+              ? <AccountNameField value={newAssetName} onChange={(value) => { setNewAssetName(value); setAssetError(null); }} followedAccountIds={positions.filter((item) => !item.isArchived && item.linkedAccountId).map((item) => item.linkedAccountId!)} />
+              : <TextField label="Asset name" value={newAssetName} onChangeText={(value) => { setNewAssetName(value); setAssetError(null); }} placeholder="e.g. Investment account" maxLength={80} />}
+          <TextField label={`Value today (${currency})`} value={groupThousands(newAssetAmount)} onChangeText={(value) => { setNewAssetAmount(sanitizeAmountInput(value)); setAssetError(null); }} keyboardType="decimal-pad" />
+          <CheckboxRow checked={addToNetWorth} onChange={setAddToNetWorth} accessibilityLabel="Add to my net worth" label="Add to my net worth" />
+          <AppText variant="caption" tone="ink2">{addToNetWorth ? 'Also saves this asset in Wealth. Its value will follow later updates there.' : 'Keeps this asset in the FIRE plan only. Your net worth stays the same.'}</AppText>
+          {addToNetWorth ? (
+            <>
+              {newAssetType === 'retirement_account' ? <TextField label="Available from age" info="The plan cannot spend this balance before that age." value={newAssetAccessAge} onChangeText={(value) => setNewAssetAccessAge(value.replace(/\D/g, '').slice(0, 3))} keyboardType="number-pad" /> : null}
+              <ToggleRow label="Counts toward FI" help="Investable money you could spend in retirement." value={newAssetIncludeInFi} onChange={setNewAssetIncludeInFi} />
+              {newAssetType !== 'cpf' && newAssetType !== 'retirement_account' ? <ToggleRow label="Locked until retirement" help={lockedHelp(isSingapore)} value={newAssetLocked} onChange={(value) => { setNewAssetLocked(value); if (value) setNewAssetEmergency(false); }} /> : null}
+              {newAssetType === 'cash' && !newAssetLocked ? <ToggleRow label="Emergency fund" help="Counted in your emergency runway on Home." value={newAssetEmergency} onChange={setNewAssetEmergency} /> : null}
+            </>
+          ) : null}
+          {assetError ? <AppText variant="caption" tone="danger">{assetError}</AppText> : null}
+        </View>
+      </BottomSheet>
+
       <ConfirmDialog
         open={confirmReset}
         title="Start over?"
@@ -1308,37 +1451,55 @@ export default function FirePlanEditScreen() {
 }
 
 /**
- * "Not sure how much?" for a planned home (PRD 6.6.1, 29 and 33): typical prices for singles and
- * couples in today's money, the same money as the budget, with the amount only.
+ * "Fill it in for me" for a planned home (owner, 25 Nov 2026): pick a housing type and single or
+ * dual income, and the typical price in today's money becomes the home budget. With dual income each
+ * person enters their half, so the budget, downpayment and loan are halved.
  */
-function HomePrices({ open, onToggle, thisYear, inflation, money }: { open: boolean; onToggle: () => void; thisYear: number; inflation: number; money: (value: number) => string }) {
-  const { theme } = useTheme();
-  // Averages, so rounded to the nearest thousand.
-  const thousand = (value: number) => money(Math.round(value / 1000) * 1000);
-  const range = (low: number, high: number) => (low === high ? thousand(low) : `${thousand(low)} to ${thousand(high)}`);
+function HomeFillSheet({ open, onClose, thisYear, inflation, money, onFill }: {
+  open: boolean;
+  onClose: () => void;
+  thisYear: number;
+  inflation: number;
+  money: (value: number) => string;
+  onFill: (budget: number, dual: boolean) => void;
+}) {
+  const [typeId, setTypeId] = useState(HOME_TYPES[1]!.id);
+  const [income, setIncome] = useState<'single' | 'dual'>('single');
+  const [picking, setPicking] = useState(false);
+  const type = HOME_TYPES.find((item) => item.id === typeId) ?? HOME_TYPES[0]!;
+  const whole = Math.round(homePriceIn(typicalHomePrice(type), thisYear, inflation) / 1000) * 1000;
+  const budget = income === 'dual' ? Math.round(whole / 2) : whole;
   return (
-    <View style={[styles.subCard, { backgroundColor: theme.surface2 }]}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} style={styles.incomeHead}>
-        <AppText variant="bodyMedium" style={styles.grow}>Not sure how much? See averages</AppText>
-        {open ? <ChevronUp size={18} color={theme.ink2} /> : <ChevronDown size={18} color={theme.ink2} />}
-      </Pressable>
-      {open ? (
+    <>
+      <BottomSheet
+        open={open && !picking}
+        onClose={onClose}
+        title="Fill it in for me"
+        description="Typical prices today, before grants."
+        footer={<Button label="Fill in" variant="primary" block onPress={() => onFill(budget, income === 'dual')} />}
+      >
         <View style={styles.form}>
-          {(['single', 'couple'] as const).map((who) => (
-            <View key={who} style={styles.block}>
-              <AppText variant="label">{who === 'single' ? 'Singles' : 'Couples'}</AppText>
-              {HOME_PRICES[who].map((item) => (
-                <View key={`${who}-${item.kind}`} style={[styles.priceItem, { borderColor: theme.line }]}>
-                  <AppText variant="caption" tone="ink2">{`${item.kind} · ${item.detail}`}</AppText>
-                  <AppText variant="bodySemibold">{range(homePriceIn(item.low, thisYear, inflation), homePriceIn(item.high, thisYear, inflation))}</AppText>
-                </View>
-              ))}
-            </View>
-          ))}
-          <AppText variant="caption" tone="ink3">Today’s prices, before grants. FireBuddy adds inflation up to the year you buy.</AppText>
+          <SelectField label="Type of home" value={type.label} onPress={() => setPicking(true)} />
+          <SegmentedControl
+            accessibilityLabel="Single or dual income"
+            options={[{ value: 'single', label: 'Single income' }, { value: 'dual', label: 'Dual income' }]}
+            value={income}
+            onChange={setIncome}
+          />
+          <View style={styles.block}>
+            <AppText variant="caption" tone="ink2">{income === 'dual' ? 'Home budget, your half' : 'Home budget'}</AppText>
+            <AppText variant="bodySemibold">{money(budget)}</AppText>
+            <AppText variant="caption" tone="ink3">{`${type.kind} ${type.detail.toLowerCase()}, ${type.asOf}. ${type.low === type.high ? '' : `Range ${money(homePriceIn(type.low, thisYear, inflation))} to ${money(homePriceIn(type.high, thisYear, inflation))}.`}`.trim()}</AppText>
+          </View>
         </View>
-      ) : null}
-    </View>
+      </BottomSheet>
+      <ActionSheet
+        open={picking}
+        onClose={() => setPicking(false)}
+        title="Type of home"
+        actions={HOME_TYPES.map((item) => ({ label: item.label, selected: item.id === typeId, onSelect: () => setTypeId(item.id) }))}
+      />
+    </>
   );
 }
 
@@ -1354,6 +1515,9 @@ function emptyPlan(today: string): RetirementPlan {
 const styles = StyleSheet.create({
   form: {
     gap: spacing.lg,
+  },
+  fillButton: {
+    alignSelf: 'flex-start',
   },
   block: {
     gap: spacing.sm,
@@ -1374,11 +1538,6 @@ const styles = StyleSheet.create({
   },
   linkButton: {
     alignSelf: 'flex-start',
-  },
-  priceItem: {
-    gap: 2,
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   pairedField: {
     flex: 1,

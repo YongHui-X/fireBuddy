@@ -9,6 +9,7 @@ import {
   type WealthPosition,
   type WealthPositionSnapshot,
 } from '@firebuddy/shared';
+import { createMobileDemoRetirementPlan } from './salary-plan';
 
 export interface DemoSlices {
   transactions: Transaction[];
@@ -92,17 +93,22 @@ export function refreshDemoSlices(records: DemoSlices, storedSeedDate: string | 
   const nextLedger = createDemoTransactions(todayKey);
   const nextIds = new Set(nextLedger.map((row) => row.id));
   const staleGeneration = !records.transactions.some((row) => nextIds.has(row.id));
-
-  if (!staleGeneration && storedSeedDate?.slice(0, 7) === todayKey.slice(0, 7)) {
-    return { ...records, seededOn: storedSeedDate };
-  }
-
   const previousDate = storedSeedDate && /^\d{4}-\d{2}-\d{2}$/.test(storedSeedDate)
     ? storedSeedDate
     : inferLegacySeedDate(records, todayKey);
+  // Upgrade only the untouched old demo. A person's edits and non-demo datasets stay intact.
+  const previousMobilePlan = createMobileDemoRetirementPlan(previousDate);
+  const previousCappedPlan = { ...previousMobilePlan, salaryCeiling: { amount: 9000, basis: 'future' } };
+  const retirementPlan = records.retirementPlan && [createDemoRetirementPlan(previousDate), previousMobilePlan, previousCappedPlan]
+    .some((baseline) => sameValue(records.retirementPlan, baseline))
+    ? createMobileDemoRetirementPlan(previousDate) : records.retirementPlan;
+  if (!staleGeneration && storedSeedDate?.slice(0, 7) === todayKey.slice(0, 7)) {
+    return { ...records, retirementPlan, seededOn: storedSeedDate };
+  }
+
   const previousWealth = createDemoWealth(previousDate);
   const nextWealth = createDemoWealth(todayKey);
-  const previousPlan = createDemoRetirementPlan(previousDate);
+  const previousPlan = createMobileDemoRetirementPlan(previousDate);
   const demoSnapshotIds = new Set(previousWealth.snapshots.map((row) => row.id));
   const latestDemoValueDate = new Map<string, string>();
   for (const row of previousWealth.snapshots) {
@@ -122,9 +128,9 @@ export function refreshDemoSlices(records: DemoSlices, storedSeedDate: string | 
     snapshots: refreshRows(records.snapshots, previousWealth.snapshots, nextWealth.snapshots,
       (row) => demoSnapshotIds.has(row.id) && positionsWithLocalValues.has(row.wealthPositionId)),
     contributions: refreshRows(records.contributions, previousWealth.contributions, nextWealth.contributions),
-    retirementPlan: records.retirementPlan && sameValue(records.retirementPlan, previousPlan)
-      ? createDemoRetirementPlan(todayKey)
-      : records.retirementPlan,
+    retirementPlan: retirementPlan && sameValue(retirementPlan, previousPlan)
+      ? createMobileDemoRetirementPlan(todayKey)
+      : retirementPlan,
     seededOn: todayKey,
   };
 }

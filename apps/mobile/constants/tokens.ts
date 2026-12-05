@@ -389,6 +389,16 @@ export function shadows(scheme: 'light' | 'dark'): Shadows {
 }
 
 /** Category colour at a tinted alpha for icon tiles, e.g. "#3987E5" -> "#3987E52e". */
+/**
+ * A category or account colour for an icon glyph on its own pale tile. The palette is bright, so on
+ * light cards the glyph is drawn 30% darker to stay readable (>= 3:1 on the tile); dark cards use
+ * the colour as it is (owner, 31 Oct 2026). Tiles, chart slices and dots keep the bright colour.
+ */
+export function glyphColor(hex: string, scheme: 'light' | 'dark') {
+  if (scheme === 'dark' || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  return `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.7).toString(16).padStart(2, '0')).join('')}`;
+}
+
 export function tint(hex: string, alpha: number) {
   const clamped = Math.round(Math.min(Math.max(alpha, 0), 1) * 255);
   const suffix = clamped.toString(16).padStart(2, '0');

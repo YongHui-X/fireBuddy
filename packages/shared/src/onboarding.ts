@@ -94,6 +94,12 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
 ];
 
+/** Keep the tour's finance examples relevant to the country selected on the phone. */
+export function tourStepForRegion(step: TourStep, singapore: boolean): TourStep {
+  if (singapore || step.id !== 'doudou') return step;
+  return { ...step, body: "I'm your AI buddy. Ask me about budgeting, pensions or your FIRE plan and I'll explain it simply." };
+}
+
 export interface DailyTipInput {
   /** Local YYYY-MM-DD, so the tip stays the same all day and changes at midnight. */
   dateKey: string;

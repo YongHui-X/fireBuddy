@@ -12,8 +12,8 @@ export const LEGAL_CONTACT_EMAIL = 'firebuddyapp@gmail.com';
  * Bump when either document changes in a way users should be told about. A phone that accepted an
  * older version is shown the "we've updated" notice once.
  */
-export const LEGAL_VERSION = '2026-10-08';
-export const LEGAL_LAST_UPDATED = '8 October 2026';
+export const LEGAL_VERSION = '2026-10-26';
+export const LEGAL_LAST_UPDATED = '26 October 2026';
 
 export type LegalDocumentId = 'terms' | 'privacy';
 
@@ -58,8 +58,12 @@ export const PRIVACY_POLICY: LegalDocument = {
       body: 'No email, phone number or password, no bank logins, no contacts, no location, no photos, no advertising identifiers, no analytics and no crash reports.',
     },
     {
+      heading: 'Foreign currency estimates',
+      body: 'If you select a foreign currency for a transaction, the app may ask Frankfurter for a daily reference exchange rate, even when DouDou is off. Only the currency codes are included in that request, never your amount, transaction date, description, name, account details or financial records. Conversion takes place on your phone. Public rates are cached for offline reuse. Estimates can differ from the final charge from your bank or card. Entries in your setup currency do not make this request.',
+    },
+    {
       heading: 'When DouDou is on',
-      body: 'DouDou is optional and stays off until you choose to turn it on. When you ask a question, the app first removes amounts and the names you have given your accounts, holdings and categories. If the question is about your own finances, the app adds only the parts of your summary that question needs, such as this month’s spending totals, with every exact figure replaced by a placeholder and a rough range. Transaction descriptions and individual records are never sent. Your phone puts the real figures back into the answer, so they never leave it. If you have no records for what you asked about, DouDou tells you so on the phone and nothing is sent.',
+      body: 'DouDou is optional and stays off until you choose to turn it on. When you ask a question, the app first removes amounts, your nickname, the names you have given your accounts, holdings and categories, and any ID numbers, email addresses or phone numbers you type. It cannot recognise other personal details, so please leave out other people’s names, your employer and your address. If the question is about your own finances, the app adds only the parts of your summary that question needs, such as this month’s spending totals, with every exact figure replaced by a placeholder and a rough range. Transaction descriptions and individual records are never sent. Your phone puts the real figures back into the answer, so they never leave it. If you have no records for what you asked about, DouDou tells you so on the phone and nothing is sent.',
     },
     {
       heading: 'What our server keeps',

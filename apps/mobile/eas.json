@@ -11,6 +11,13 @@
       },
       "environment": "preview"
     },
+    "ios-simulator": {
+      "environment": "production",
+      "ios": {
+        "simulator": true,
+        "withoutCredentials": true
+      }
+    },
     "production": {
       "autoIncrement": true,
       "android": {

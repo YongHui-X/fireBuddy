@@ -1,5 +1,4 @@
 import {
-  createTransactionDraft,
   currencyPrefix,
   defaultFirstRepeatDate,
   describeRecurringSchedule,
@@ -7,20 +6,19 @@ import {
   recurringFrequencyLabels,
   type RecurringFrequency,
   draftToCreateInput,
-  firstCategoryIdForType,
-  sanitizeAmountInput,
-  validateTransactionDraft,
   type TransactionDraft,
   type TransactionDraftErrors,
   type TransactionType,
 } from '@firebuddy/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { Plus, Repeat, Trash2, Wallet } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { Plus, Repeat, Trash2 } from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
+import { ForeignAmountFields } from '@/components/transactions/ForeignAmountFields';
 import { AccountSheet } from '@/components/accounts/AccountSheet';
+import { AccountDropdown } from '@/components/transactions/AccountDropdown';
 import { CategorySheet } from '@/components/categories/CategorySheet';
 
 import { ActionSheet } from '@/components/ui/ActionSheet';
@@ -35,7 +33,11 @@ import { SelectField, TextField } from '@/components/ui/TextField';
 import { ToggleRow } from '@/components/ui/ToggleRow';
 import { fonts, radii, spacing, tint } from '@/constants/tokens';
 import { useGridItemWidth } from '@/hooks/use-grid-item-width';
+import { useTransactionAmount } from '@/hooks/use-transaction-amount';
+import { useTransactionValidationFocus } from '@/hooks/use-transaction-validation-focus';
 import { useFireBuddy } from '@/lib/fire-buddy-store';
+import { transactionPickerAccounts } from '@/lib/recent-account';
+import { createMobileTransactionDraft, validateMobileTransactionDraft } from '@/lib/transaction-entry';
 import { usePrivacy } from '@/lib/privacy';
 import { useTheme } from '@/lib/theme';
 
@@ -46,16 +48,26 @@ import { useTheme } from '@/lib/theme';
 export default function AddTransactionScreen() {
   const router = useRouter();
   const { theme } = useTheme();
-  const { currency } = usePrivacy();
+  const { currency, money } = usePrivacy();
   const { id, duplicateOf } = useLocalSearchParams<{ id?: string; duplicateOf?: string }>();
-  const { transactions, accounts, categories, tags, recurringRules, addTransaction, addRecurringTransaction, updateRecurringRule, updateTransaction, deleteTransaction, addTag, addCategory, addAccount, getAccountById, getCategoryById, notify } = useFireBuddy();
+  const { transactions, accounts, categories, tags, recurringRules, addTransaction, addRecurringTransaction, updateRecurringRule, updateTransaction, deleteTransaction, addTag, addCategory, addAccount, getCategoryById, notify } = useFireBuddy();
 
   const editing = useMemo(() => (typeof id === 'string' ? transactions.find((transaction) => transaction.id === id) ?? null : null), [id, transactions]);
   const source = editing ?? (typeof duplicateOf === 'string' ? transactions.find((transaction) => transaction.id === duplicateOf) ?? null : null);
 
   const [open, setOpen] = useState(true);
-  const [draft, setDraft] = useState<TransactionDraft>(() => createTransactionDraft({ accounts, categories, from: source }));
+  const [draft, setDraft] = useState<TransactionDraft>(() => ({ ...createMobileTransactionDraft({ accounts, categories, from: source }), accountCurrency: currency }));
+  const [loadedSourceId, setLoadedSourceId] = useState(source?.id ?? null);
+  const pickerAccounts = useMemo(() => transactionPickerAccounts(accounts), [accounts]);
+
   const [errors, setErrors] = useState<TransactionDraftErrors>({});
+
+  // Refresh an arriving edit source before rendering its fields, while retaining later user edits.
+  if (source && source.id !== loadedSourceId) {
+    setLoadedSourceId(source.id);
+    setDraft({ ...createMobileTransactionDraft({ accounts, categories, from: source }), accountCurrency: currency });
+    setErrors({});
+  }
   const [accountPicker, setAccountPicker] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [newTag, setNewTag] = useState('');
@@ -77,7 +89,25 @@ export default function AddTransactionScreen() {
   const chipWidth = categoryGrid.itemWidth ? { width: categoryGrid.itemWidth } : null;
 
   const visibleCategories = categories.filter((category) => category.categoryType === draft.transactionType);
-  const account = getAccountById(draft.accountId);
+  const amountEntry = useTransactionAmount(draft, currency, (next) => { setDraft(next); setErrors({}); }, loadedSourceId ?? '');
+  const { scrollRef, amountInputRef, onFormLayout, onAmountLayout, onAccountLayout, onCategoryLayout, revealFirstError } = useTransactionValidationFocus();
+
+  // The keyboard comes up with the sheet for a new transaction (owner, 28 Nov 2026). Focus once the
+  // sheet has finished sliding in, then check again: the Modal's window can take a moment to accept
+  // the keyboard on a real phone. React Native ignores `focus()` on a field it already counts as
+  // focused, so a retry blurs first; otherwise the retry did nothing (owner, 29 Nov 2026).
+  const retryFocus = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => { retryFocus.current.forEach(clearTimeout); }, []);
+  function focusAmountOnOpen() {
+    if (editing) return;
+    amountInputRef.current?.focus();
+    retryFocus.current = [250, 600, 1100].map((delay) => setTimeout(() => {
+      const input = amountInputRef.current;
+      if (!input || Keyboard.isVisible()) return;
+      input.blur();
+      requestAnimationFrame(() => input.focus());
+    }, delay));
+  }
 
   function close(after?: () => void) {
     setOpen(false);
@@ -87,19 +117,33 @@ export default function AddTransactionScreen() {
     }, 180);
   }
 
+  /** Update one field and clear its previous validation message. */
   function update<K extends keyof TransactionDraft>(field: K, value: TransactionDraft[K]) {
     setDraft((current) => ({ ...current, [field]: value }));
     setErrors((current) => (field in current ? { ...current, [field]: undefined } : current));
   }
 
-  function changeType(transactionType: TransactionType) {
-    setDraft((current) => ({ ...current, transactionType, categoryId: firstCategoryIdForType(categories, transactionType) }));
+  /** Reveal the inline account choices as soon as an amount is entered, keeping keyboard focus. */
+  function changeAmount(text: string) {
+    amountEntry.changeAmount(text);
+    if (!draft.accountId) setAccountPicker(Number(text) > 0);
   }
 
+  /** A type change requires a new matching category instead of choosing one for the user. */
+  function changeType(transactionType: TransactionType) {
+    setDraft((current) => ({ ...current, transactionType, categoryId: '' }));
+  }
+
+  /** Validate the required amount/account and any optional details the user supplied. */
   function save() {
-    const nextErrors = validateTransactionDraft(draft);
+    const nextErrors = validateMobileTransactionDraft(amountEntry.resolvedDraft, accounts);
+    if (amountEntry.foreign && Number(amountEntry.value) > 0 && !amountEntry.equivalent) {
+      nextErrors.amount = amountEntry.error || 'Getting the exchange estimate. Try again shortly.';
+    }
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors);
+      const field = revealFirstError(nextErrors);
+      if (field) setAccountPicker(field === 'accountId');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
       return;
     }
@@ -121,13 +165,13 @@ export default function AddTransactionScreen() {
 
   /** Save the draft; `applyToRule` also updates the repeating rule this copy came from. */
   function commit(applyToRule: boolean) {
-    const input = draftToCreateInput(draft, getCategoryById(draft.categoryId)?.name);
+    const input = draftToCreateInput(amountEntry.resolvedDraft, getCategoryById(draft.categoryId)?.name);
     if (editing) {
       updateTransaction(editing.id, input);
       if (applyToRule && rule) {
         updateRecurringRule({
           ...rule,
-          template: { transactionType: input.transactionType, amount: input.amount, categoryId: input.categoryId, accountId: input.accountId, description: input.description, tagIds: [...input.tagIds] },
+          template: { originalAmount: input.originalAmount, originalCurrency: input.originalCurrency, transactionType: input.transactionType, amount: input.amount, categoryId: input.categoryId, accountId: input.accountId, description: input.description, tagIds: [...input.tagIds] },
           updatedAt: new Date().toISOString(),
         });
         notify('Transaction and future repeats updated.');
@@ -169,9 +213,12 @@ export default function AddTransactionScreen() {
         open={open}
         onClose={() => close()}
         title={editing ? 'Edit transaction' : 'Add transaction'}
+        scrollRef={scrollRef}
+        dismissKeyboardOnScroll
+        onOpened={focusAmountOnOpen}
         fill
       >
-        <View style={styles.body}>
+        <View style={styles.body} onLayout={onFormLayout}>
           <SegmentedControl<TransactionType>
             options={[{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }]}
             value={draft.transactionType}
@@ -179,22 +226,96 @@ export default function AddTransactionScreen() {
             accessibilityLabel="Transaction type"
           />
 
-          <View style={[styles.amountWell, { backgroundColor: theme.surface2, borderColor: errors.amount ? theme.danger : 'transparent' }]}>
-            <AppText variant="overline" tone="ink2">Amount</AppText>
+          <View onLayout={onAmountLayout} style={[styles.amountWell, { backgroundColor: theme.surface2, borderColor: errors.amount ? theme.danger : 'transparent' }]}>
+            <AppText variant="overline" tone="ink2">{`Amount (${amountEntry.currency})`}</AppText>
             <View style={styles.amountRow}>
-              <AppText variant="metric" tone="ink2">{currencyPrefix(currency).trim()}</AppText>
-              <TextInput
-                accessibilityLabel="Amount"
-                value={draft.amount}
-                onChangeText={(text) => update('amount', sanitizeAmountInput(text))}
-                placeholder="0.00"
-                placeholderTextColor={theme.ink3}
-                keyboardType="decimal-pad"
-                autoFocus={!editing}
-                style={[styles.amountInput, { color: draft.transactionType === 'income' ? theme.income : theme.ink }]}
-              />
+              <View style={styles.amountEntry}>
+                <AppText variant="metric" tone="ink2">{currencyPrefix(amountEntry.currency).trim()}</AppText>
+                <TextInput
+                  ref={amountInputRef}
+                  accessibilityLabel="Amount"
+                  value={amountEntry.value}
+                  onChangeText={changeAmount}
+                  placeholder="0.00"
+                  placeholderTextColor={theme.ink3}
+                  keyboardType="decimal-pad"
+                  returnKeyType="done"
+                  onSubmitEditing={() => { Keyboard.dismiss(); setAccountPicker(true); }}
+                  style={[styles.amountInput, { color: draft.transactionType === 'income' ? theme.income : theme.ink }]}
+                />
+              </View>
+              {amountEntry.foreign && amountEntry.equivalent ? <AppText variant="caption" tone="ink3" style={styles.estimate} accessibilityLabel={`Estimated amount in ${currency}`}>
+                {`≈ ${money(amountEntry.equivalent)} est.`}
+              </AppText> : null}
             </View>
+            {amountEntry.foreign && amountEntry.loading ? <AppText variant="caption" tone="ink3">{`Getting ${currency} estimate…`}</AppText> : null}
+            {amountEntry.error ? <View style={styles.estimateError}>
+              <AppText variant="caption" tone="ink2" style={styles.estimate}>{amountEntry.error}</AppText>
+              <Button label="Retry" variant="text" size="compact" onPress={amountEntry.retry} />
+            </View> : null}
             {errors.amount ? <AppText variant="caption" tone="danger">{errors.amount}</AppText> : null}
+          </View>
+
+          <View onLayout={onAccountLayout}>
+            <AccountDropdown
+              accounts={pickerAccounts}
+              value={draft.accountId}
+              open={accountPicker}
+              error={errors.accountId}
+              onToggle={() => { Keyboard.dismiss(); setAccountPicker((current) => !current); }}
+              onSelect={(accountId) => { Keyboard.dismiss(); update('accountId', accountId); setAccountPicker(false); }}
+              onAdd={() => { setAccountPicker(false); setAccountSheetOpen(true); }}
+            />
+          </View>
+
+          <ForeignAmountFields draft={draft} currency={currency} onChange={(next) => { setDraft(next); setErrors({}); }} />
+
+          <View style={styles.field} onLayout={onCategoryLayout}>
+            <AppText variant="label">Category</AppText>
+            <View style={styles.categoryGrid} onLayout={categoryGrid.onLayout}>
+              {visibleCategories.map((category) => {
+                const selected = draft.categoryId === category.id;
+                return (
+                  <Pressable
+                    key={category.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    onPress={() => update('categoryId', category.id)}
+                    style={[
+                      styles.categoryChip,
+                      chipWidth,
+                      { backgroundColor: selected ? tint(category.color, 0.16) : theme.surface, borderColor: selected ? category.color : theme.line },
+                    ]}
+                  >
+                    <CategoryAvatar category={category} size="row" />
+                    {/* Android splits a word that is wider than the tile ("Transpor/t"), so a one-word name keeps one line and
+                        shrinks to fit; names with spaces wrap between words onto two lines, shrinking if a word still overflows. */}
+                    <AppText
+                      variant="captionMedium"
+                      numberOfLines={/\s/.test(category.name.trim()) ? 2 : 1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.7}
+                      ellipsizeMode="tail"
+                      align="center"
+                    >
+                      {category.name}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="New category"
+                onPress={openCategorySheet}
+                style={[styles.categoryChip, chipWidth, styles.newCategoryChip, { borderColor: theme.lineStrong }]}
+              >
+                <View style={[styles.newCategoryIcon, { backgroundColor: theme.surface2 }]}>
+                  <Plus size={19} color={theme.ink2} strokeWidth={2} />
+                </View>
+                <AppText variant="captionMedium" tone="ink2" numberOfLines={2} align="center">New</AppText>
+              </Pressable>
+            </View>
+            {errors.categoryId ? <AppText variant="caption" tone="danger">{errors.categoryId}</AppText> : null}
           </View>
 
           <TextField
@@ -207,18 +328,7 @@ export default function AddTransactionScreen() {
             returnKeyType="done"
           />
 
-          <View style={styles.paired}>
-            <DateField label="Date" value={draft.date} onChange={(date) => update('date', date)} error={errors.date} maximumDate={new Date()} style={styles.pairedField} />
-            <SelectField
-              label="Account"
-              value={account ? account.name : ''}
-              placeholder="Choose account"
-              icon={Wallet}
-              error={errors.accountId}
-              onPress={() => setAccountPicker(true)}
-              style={styles.pairedField}
-            />
-          </View>
+          <DateField label="Date (optional)" value={draft.date} onChange={(date) => update('date', date)} error={errors.date} maximumDate={new Date()} />
 
           {editing ? (
             rule ? (
@@ -233,6 +343,7 @@ export default function AddTransactionScreen() {
             <View style={styles.field}>
               <SelectField
                 label="Repeats"
+                optional
                 icon={Repeat}
                 value={repeat ? describeRecurringSchedule({ frequency: repeat, startDate: firstRepeat || draft.date }) : 'Never'}
                 help={repeat ? 'Later copies are added by themselves on their dates, for salary, rent or subscriptions.' : undefined}
@@ -253,44 +364,6 @@ export default function AddTransactionScreen() {
               ) : null}
             </View>
           )}
-
-          <View style={styles.field}>
-            <AppText variant="label">Category</AppText>
-            <View style={styles.categoryGrid} onLayout={categoryGrid.onLayout}>
-              {visibleCategories.map((category) => {
-                const selected = draft.categoryId === category.id;
-                return (
-                  <Pressable
-                    key={category.id}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    onPress={() => update('categoryId', category.id)}
-                    style={[
-                      styles.categoryChip,
-                      chipWidth,
-                      { backgroundColor: selected ? tint(category.color, 0.16) : theme.surface, borderColor: selected ? category.color : theme.line },
-                    ]}
-                  >
-                    <CategoryAvatar category={category} size="row" />
-                    {/* A long one-word custom name ends in "…" on one line rather than breaking mid-word; names with spaces may wrap to two lines. Built-ins use short names. */}
-                    <AppText variant="captionMedium" numberOfLines={category.name.trim().includes(' ') ? 2 : 1} ellipsizeMode="tail" align="center">{category.name}</AppText>
-                  </Pressable>
-                );
-              })}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="New category"
-                onPress={openCategorySheet}
-                style={[styles.categoryChip, chipWidth, styles.newCategoryChip, { borderColor: theme.lineStrong }]}
-              >
-                <View style={[styles.newCategoryIcon, { backgroundColor: theme.surface2 }]}>
-                  <Plus size={19} color={theme.ink2} strokeWidth={2} />
-                </View>
-                <AppText variant="captionMedium" tone="ink2" numberOfLines={2} align="center">New category</AppText>
-              </Pressable>
-            </View>
-            {errors.categoryId ? <AppText variant="caption" tone="danger">{errors.categoryId}</AppText> : null}
-          </View>
 
           <View style={styles.field}>
             <AppText variant="label">Tags <AppText variant="caption" tone="ink3">optional</AppText></AppText>
@@ -320,27 +393,12 @@ export default function AddTransactionScreen() {
           {/* The save buttons scroll with the form (owner, 10 Oct 2026), so they can be reached
               without closing the keyboard instead of sitting half-hidden behind it in a pinned footer. */}
           <View style={styles.footer}>
-            <Button label={editing ? 'Save changes' : 'Save transaction'} variant="primary" block onPress={save} />
+            <Button label={editing ? 'Save changes' : 'Save transaction'} variant="primary" block onPress={save} disabled={amountEntry.loading} />
             {editing ? <Button label="Delete" icon={Trash2} variant="danger" block onPress={() => setConfirmDelete(true)} /> : null}
           </View>
         </View>
       </BottomSheet>
 
-      <ActionSheet
-        open={accountPicker}
-        onClose={() => setAccountPicker(false)}
-        title="Account"
-        actions={[
-          ...accounts.map((option) => ({
-            label: option.name,
-            detail: option.lastFour ? `···· ${option.lastFour}` : undefined,
-            selected: option.id === draft.accountId,
-            onSelect: () => update('accountId', option.id),
-          })),
-          // Always last, so the user's own accounts stay at the top of the list.
-          { key: 'add-account', label: 'Add account', icon: Plus, onSelect: () => setAccountSheetOpen(true) },
-        ]}
-      />
       <ActionSheet
         open={repeatPicker}
         onClose={() => setRepeatPicker(false)}
@@ -371,9 +429,9 @@ export default function AddTransactionScreen() {
         open={accountSheetOpen}
         mode="add"
         onClose={() => setAccountSheetOpen(false)}
-        onSave={(input) => {
+        onSave={(input, openingDebt) => {
           Keyboard.dismiss();
-          const account = addAccount(input);
+          const account = addAccount(input, openingDebt);
           update('accountId', account.id);
           setAccountSheetOpen(false);
           notify(`${account.name} added.`);
@@ -438,9 +496,13 @@ const styles = StyleSheet.create({
   },
   amountRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
   },
+  amountEntry: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexGrow: 1, flexBasis: 160, minWidth: 0 },
+  estimate: { flexShrink: 1, maxWidth: '100%' },
+  estimateError: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   amountInput: {
     flex: 1,
     fontFamily: fonts.display.semibold,
@@ -450,14 +512,6 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     fontVariant: ['tabular-nums'],
   },
-  paired: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  pairedField: {
-    flex: 1,
-    minWidth: 0,
-  },
   field: {
     gap: spacing.sm,
   },
@@ -466,10 +520,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: spacing.sm,
   },
-  // Four fixed columns once measured, so the grid stays short and a new category never stretches the row.
+  // Four measured columns with one tile height, including the New action.
   categoryChip: {
     width: '23%',
+    height: 96,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 4,
     paddingVertical: 8,
     paddingHorizontal: 4,

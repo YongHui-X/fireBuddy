@@ -44,7 +44,8 @@ export function SegmentedControl<T extends string>({ options, value, onChange, a
             }}
             style={[styles.segment, selected ? [styles.selected, { backgroundColor: theme.primary }] : null]}
           >
-            <AppText variant="label" style={{ color: selected ? theme.onPrimary : hero ? theme.heroChipInk : theme.ink2 }}>{option.label}</AppText>
+            {/* One line per segment: a long label shrinks a little instead of wrapping (owner, 25 Nov 2026). */}
+            <AppText variant="label" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: selected ? theme.onPrimary : hero ? theme.heroChipInk : theme.ink2 }}>{option.label}</AppText>
           </Pressable>
         );
       })}

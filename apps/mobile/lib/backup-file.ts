@@ -3,6 +3,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
+import { PICK_COPIES_TO_CACHE } from './import-file';
+
 /**
  * Where an encrypted backup goes and comes from on the phone: the system share sheet (so the
  * person chooses iCloud Drive, Google Drive, Files or a message to themselves) and the document
@@ -21,7 +23,7 @@ export async function shareBackupFile(encrypted: EncryptedBackupFile) {
 
 /** Let the person pick a backup file; returns its text, or null when they cancel. */
 export async function pickBackupFileText(): Promise<string | null> {
-  const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
+  const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: PICK_COPIES_TO_CACHE, multiple: false });
   if (result.canceled || !result.assets?.[0]) return null;
   const file = new File(result.assets[0].uri);
   return file.text();

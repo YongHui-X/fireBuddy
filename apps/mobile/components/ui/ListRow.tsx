@@ -41,10 +41,10 @@ export function SettingRow({ icon: Icon, leading, label, detail, value, trailing
         </View>
       ) : null)}
       <View style={styles.copy}>
-        <AppText variant="bodySemibold" style={{ color: ink }} numberOfLines={1}>{label}</AppText>
+        <AppText variant="bodySemibold" style={{ color: ink }} numberOfLines={2}>{label}</AppText>
         {detail ? <AppText variant="caption" tone="ink2" numberOfLines={2}>{detail}</AppText> : null}
       </View>
-      {trailing ?? (value ? <AppText variant="captionMedium" tone="ink2">{value}</AppText> : null)}
+      {trailing ?? (value ? <AppText variant="captionMedium" tone="ink2" style={styles.value}>{value}</AppText> : null)}
       {chevron ? <ChevronRight size={18} color={theme.ink3} strokeWidth={2} /> : null}
     </>
   );
@@ -85,5 +85,11 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 2,
+  },
+  // A long value wraps within the right part of the row and stays flush right, like the short ones.
+  value: {
+    flexShrink: 1,
+    maxWidth: '50%',
+    textAlign: 'right',
   },
 });

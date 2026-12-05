@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as NavigationBar from 'expo-navigation-bar';
-import * as SystemUI from 'expo-system-ui';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform, useColorScheme } from 'react-native';
 
@@ -28,7 +27,7 @@ function isPreference(value: string | null): value is ThemePreference {
   return value === 'system' || value === 'light' || value === 'dark';
 }
 
-/** Resolves the active palette from the stored preference and the OS scheme, and keeps the system bars in step. */
+/** Resolves the active palette from the stored preference and the OS scheme. */
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const systemScheme = useColorScheme();
   const [preference, setPreferenceState] = useState<ThemePreference>('system');
@@ -53,13 +52,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const theme = scheme === 'dark' ? darkTheme : lightTheme;
 
   useEffect(() => {
-    // Paints behind modals and during rotation so there is never a white flash in dark mode.
-    SystemUI.setBackgroundColorAsync(theme.bg).catch(() => undefined);
     if (Platform.OS === 'android') {
       // SDK 57 derives the Android navigation button contrast from the selected bar style.
       NavigationBar.NavigationBar.setStyle(scheme === 'dark' ? 'dark' : 'light');
     }
-  }, [scheme, theme.bg]);
+  }, [scheme]);
 
   const setPreference = useCallback((next: ThemePreference) => {
     setPreferenceState(next);

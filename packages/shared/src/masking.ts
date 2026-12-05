@@ -46,7 +46,33 @@ const NUMERIC_RE = /^-?\d+(?:\.\d+)?$/;
 const MONEY_PREFIX = String.raw`(?:S\$|US\$|A\$|C\$|NZ\$|HK\$|NT\$|B\$|MX\$|R\$|CN¥|(?:${CURRENCIES.join('|')})\s?|RM\s?|Rp\s?|€|£|¥|₹|₩|₱|฿|₫|\$)`;
 const CURRENCY_RE = new RegExp(String.raw`${MONEY_PREFIX}\s?-?\d[\d,]*(?:\.\d+)?(?:\s?[kKmM]\b)?`, 'g');
 const THOUSANDS_RE = /(?<![\d{\w])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d%\w])/g;
-const BARE_NUMBER_RE = /(?<![\d{\w/.-])\d{4,}(?:\.\d+)?(?![\d%\w/.-])/g;
+/** Any number of 100 or more typed in a question; years are put back by the caller. */
+const BARE_NUMBER_RE = /(?<![\d{\w/.,-])\d{3,}(?:\.\d+)?(?![\d\w/-]|[.,]\d|\s?%)/g;
+/** "5k", "1.2m", "3 thousand", "2.5 million": an amount written with a scale. */
+const SHORTHAND_AMOUNT_RE = /(?<![\d{\w/.,-])\d+(?:\.\d+)?\s?(?:k|m|mil|mio|bn|grand|thousand|million|billion)\b/gi;
+/** A small number that is only masked when the words around it make it money ("spend 50", "40 a week"). */
+const SMALL_NUMBER_RE = /(?<![\d{\w/.,-])\d{1,2}(?:\.\d+)?(?![\d\w/-]|[.,]\d|\s?%)/g;
+const MONEY_LEAD_RE = /\b(?:spend|spends|spent|spending|pay|pays|paid|paying|earn|earns|earned|earning|make|makes|made|making|cost|costs|costing|rent|save|saves|saved|saving|budget|owe|owes|owed|charge|charges|charged|salary|income|allowance|price|bill|fee|fees|worth|lend|lent|borrow|borrowed|invest|invests|invested|investing|contribute|contributed|deposit|deposited|withdraw|withdrew|top(?:ped)? up|transfer|transferred)\s+(?:(?:about|around|roughly|only|just|like|maybe|nearly|almost|over|under|less than|more than|at least|up to|~)\s+)*$/i;
+const MONEY_TAIL_RE = /^\s*(?:(?:dollars?|bucks|sgd|usd|cents?)\b|(?:a|an|per|each|every|\/)\s*(?:day|week|month|mth|year|yr|hour|hr)s?\b)/i;
+/** Time and count words right after a number mean it is not money: "save 6 months", "pay 3 times". */
+const NOT_MONEY_TAIL_RE = /^[\s-]*(?:days?|weeks?|months?|mths?|years?|yrs?|times|x\b|percent|per ?cent|%|years? old|yo\b)/i;
+const NUMBER_WORD = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)';
+const SCALE_WORD = '(?:hundred|thousand|million|billion|grand|k)';
+/** A run of number words, e.g. "two hundred and fifty", "half a million", "one point two k". */
+const WORD_AMOUNT_RE = new RegExp(String.raw`\b(?:${NUMBER_WORD}|${SCALE_WORD}|a|an|and|half|point)(?:[\s-]+(?:${NUMBER_WORD}|${SCALE_WORD}|a|an|and|half|point))*\b`, 'gi');
+const NUMBER_WORD_RE = new RegExp(String.raw`\b${NUMBER_WORD}\b`, 'i');
+const SCALE_WORD_RE = new RegExp(String.raw`\b${SCALE_WORD}\b`, 'i');
+const SCALE_ONLY_RE = /^(?:half[\s-]+(?:a[\s-]+)?)?(?:hundred|thousand|million|billion)$/i;
+/** Filler words a run may start or end with that are not part of the amount: "and five thousand a". */
+const RUN_EDGE_RE = /^((?:(?:and|a|an)[\s-]+)*)([\s\S]*?)((?:[\s-]+(?:and|a|an|point))*)$/i;
+/** Product and index names with numbers in them; they are topics, not amounts. */
+const PROTECTED_TERM_RE = /\b(?:S&P\s?500|Nasdaq(?:[\s-]?100)?|FTSE\s?(?:100|250|All-World)|Russell\s?(?:1000|2000|3000)|Nikkei\s?225|Euro\s?Stoxx\s?50|DAX\s?40|CAC\s?40|ASX\s?200|MSCI\s?(?:World|ACWI)|401\s?\(?k\)?|403\s?\(?b\)?|457\s?\(?b\)?|529 plans?)(?!\w)/gi;
+const EMAIL_RE =/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+/** Singapore NRIC and FIN: a letter, seven digits and a check letter. */
+const NRIC_RE = /\b[STFGM]\d{7}[A-Z]\b/gi;
+/** Singapore phone numbers with or without +65 and a space: "+65 9123 4567", "91234567". */
+const PHONE_RE = /(?<![\w{+])(?:\+?65[\s-]?)?[3689]\d{3}[\s-]?\d{4}(?![\w])/g;
+const MONTH_NAMES = new Set(['jan', 'january', 'feb', 'february', 'mar', 'march', 'apr', 'april', 'may', 'jun', 'june', 'jul', 'july', 'aug', 'august', 'sep', 'sept', 'september', 'oct', 'october', 'nov', 'november', 'dec', 'december']);
 const PERCENT_IN_TEXT_RE = /(?<![\w{])-?\d+(?:\.\d+)?\s?%/g;
 const AMOUNT_IN_TEXT_RE = new RegExp(String.raw`${MONEY_PREFIX}\s?-?\d[\d,]*(?:\.\d+)?`, 'g');
 const MONEY_PREFIX_RE = new RegExp(`^${MONEY_PREFIX}`);
@@ -58,6 +84,8 @@ export interface MaskingNames {
   accounts?: readonly string[];
   positions?: readonly string[];
   customCategories?: readonly string[];
+  /** The on-device nickname, in case the user types it into a question. */
+  nickname?: string | null;
 }
 
 function isYear(text: string) {
@@ -137,8 +165,41 @@ const BETWEEN_CLAUSE_RE = new RegExp(String.raw`${BAND_LEAD}(?:falls|sits|lies|i
  * range of 90-100%". Guidance such as "savings rates of 50–70%" has no such lead-in and stays.
  */
 const PERCENT_BAND_CLAUSE_RE = /,?\s*which\s+(?:is|falls|sits)\s+(?:with)?in\s+(?:the\s+)?range\s+of\s+\d+\s*-\s*\d+%/gi;
-/** A months band after "which is": "17.1 months, which is over 12 months" or "…in the 6-12 months range". */
-const MONTHS_BAND_CLAUSE_RE = /,?\s*which\s+is\s+(?:over 12 months|(?:with)?in\s+the\s+(?:range\s+of\s+)?(?:0-1|1-3|3-6|6-12) months(?:\s+range)?)/gi;
+/** The model may state a money band as a prediction after an exact figure. */
+const EXPECTED_MONEY_BAND_RE = new RegExp(String.raw`,?\s*which\s+is\s+expected\s+to\s+be\s+${MONEY_BAND}`, 'gi');
+/** A projected-share band is internal context, even when written beside an exact portfolio figure. */
+const PROJECTED_SHARE_BAND_RE = /,?\s*(?:and\s+)?the\s+projected\s+share\s+of\s+the\s+target\s+at\s+retirement\s+is\s+between\s+\d{1,3}\s*[-–]\s*\d{1,3}%/gi;
+/** One of the runway bands the model is given, in any wording: "6-12 months", "6 to 12 months", "6 and 12 months". */
+const MONTHS_BAND = String.raw`(?:0(?:-| to | and )1|1(?:-| to | and )3|3(?:-| to | and )6|6(?:-| to | and )12) months`;
+/** A figure's place in a band: "within the range of 6 to 12 months", "in the 6-12 months range", "between 6 and 12 months". */
+const IN_MONTHS_BAND = String.raw`(?:(?:with)?in\s+(?:the\s+)?(?:range\s+of\s+)?${MONTHS_BAND}(?:\s+range)?|between\s+${MONTHS_BAND})`;
+/**
+ * A months band after "which is": "17.1 months, which is over 12 months" or "…in the 6-12 months range".
+ * Prose answers also write ", which falls within the range of 6 to 12 months." That form must end the
+ * clause, so a guideline such as "which is within the 3 to 6 months MoneySense suggests" stays.
+ */
+const MONTHS_BAND_CLAUSE_RE = new RegExp(
+  String.raw`,?\s*which\s+(?:is\s+(?:over 12 months|(?:with)?in\s+the\s+(?:range\s+of\s+)?(?:0-1|1-3|3-6|6-12) months(?:\s+range)?)|(?:is|falls|sits|lies)\s+${IN_MONTHS_BAND}(?=[.,;:]|$))`,
+  'gim',
+);
+/**
+ * The band as a step before the real comparison: "it falls within the range of 6 to 12 months, which
+ * exceeds the guideline". Dropping the band and its joiner leaves "it exceeds the guideline".
+ */
+const MONTHS_BAND_STEP_RE = new RegExp(String.raw`\b(?:falls|sits|lies|is)\s+${IN_MONTHS_BAND},?\s+(?:which|and)\s+`, 'gi');
+/** The same band as an aside: "7.6 months (which falls within the range of 6 to 12 months)", "(which is between 6 to 12 months)". */
+const MONTHS_BAND_ASIDE_RE = new RegExp(String.raw`\s*\(\s*which\s+(?:is|falls|sits|lies)\s+${IN_MONTHS_BAND}\s*\)`, 'gi');
+/**
+ * Last resort: a sentence that ends by placing the user's figure in a band carries nothing else,
+ * "Comparing your runway with the guideline, it falls within the range of 6 to 12 months." The
+ * sentence goes. A guideline sentence names no figure of the user's, so "it", "this", "runway" or
+ * "fund" must come first.
+ */
+const MONTHS_BAND_SENTENCE_RE = new RegExp(
+  // A dot followed by a digit is a decimal ("7.6 months"), not the end of the sentence.
+  String.raw`(?:[^.!?\n]|\.(?=\d))*\b(?:it|this|that|runway|fund)\b(?:[^.!?\n]|\.(?=\d)){0,60}?\b(?:falls|sits|lies|is)\s+${IN_MONTHS_BAND}\s*[.!?][ \t]*`,
+  'gi',
+);
 /** Placeholder-speak the model sometimes keeps: "Your income is represented by S$5,200." */
 const REPRESENTED_BY_RE = /\b(?:is\s+)?represented\s+by\s+(?:the\s+)?(?:placeholder\s+|[a-z]+[A-Z][A-Za-z]*\s+(?:ratio\s+|figure\s+|value\s+)?(?:of\s+)?)?(?=S\$|\$|\d)/g;
 /** The range wording inside a sentence that also holds a real figure: "… and the range is 50k-100k". */
@@ -168,6 +229,12 @@ export interface MaskingOptions {
   currency?: string;
 }
 
+/** Whether the words around a number make it an amount of money rather than an age, count or duration. */
+function isMoneyContext(before: string, after: string) {
+  if (NOT_MONEY_TAIL_RE.test(after)) return false;
+  return MONEY_LEAD_RE.test(before) || MONEY_TAIL_RE.test(after);
+}
+
 function escapeRegExp(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -194,6 +261,13 @@ export class MaskingSession {
       const cleaned = name.trim();
       if (cleaned.length < MIN_NAME_LENGTH || NAME_STOPLIST.has(cleaned.toLowerCase())) continue;
       this.namePatterns.push({ pattern: new RegExp(`(?<!\\w)${escapeRegExp(cleaned)}(?!\\w)`, 'gi'), kind, real: cleaned });
+    }
+    // Nicknames are often short ("Mei"), so three letters count, matched as typed so "mei" in a word list is not caught.
+    const nickname = names.nickname?.trim() ?? '';
+    const lower = nickname.toLowerCase();
+    if (nickname.length >= 3 && !NAME_STOPLIST.has(lower) && !MONTH_NAMES.has(lower)) {
+      const flags = nickname.length >= MIN_NAME_LENGTH ? 'gi' : 'g';
+      this.namePatterns.push({ pattern: new RegExp(`(?<!\\w)${escapeRegExp(nickname)}(?!\\w)`, flags), kind: 'P', real: nickname });
     }
   }
 
@@ -283,14 +357,47 @@ export class MaskingSession {
     return out;
   }
 
-  /** Replace amounts and the user's own names in typed text; keep years, dates, percentages and default categories. */
+  /**
+   * Replace what the user typed that could identify them or their money: their own names, emails,
+   * NRIC or FIN numbers, phone numbers, and amounts in any form ("S$1,200", "5k", "800", "five
+   * thousand", "spend 50"). Years, dates, percentages, ages and durations below 100 and default
+   * category names stay, because DouDou needs them to understand the question.
+   */
   scrubQuestion(text: string): string {
     if (!text) return text;
     const quantity = (match: string) => (isYear(match) ? match : this.tokenFor('Q', match));
-    let scrubbed = text.replace(CURRENCY_RE, quantity);
+    // Set protected terms aside as single private-use characters so no number rule can touch them.
+    const kept: string[] = [];
+    let scrubbed = text.replace(PROTECTED_TERM_RE, (term) => String.fromCharCode(0xe000 + kept.push(term) - 1));
+    // Identifiers, then names, so a name with digits in it ("OCBC 360") becomes one token.
+    scrubbed = scrubbed.replace(EMAIL_RE, quantity);
+    scrubbed = scrubbed.replace(NRIC_RE, quantity);
+    scrubbed = scrubbed.replace(PHONE_RE, quantity);
+    scrubbed = this.maskNames(scrubbed);
+    scrubbed = scrubbed.replace(CURRENCY_RE, quantity);
+    scrubbed = scrubbed.replace(SHORTHAND_AMOUNT_RE, quantity);
     scrubbed = scrubbed.replace(THOUSANDS_RE, quantity);
     scrubbed = scrubbed.replace(BARE_NUMBER_RE, quantity);
-    return this.maskNames(scrubbed);
+    scrubbed = scrubbed.replace(WORD_AMOUNT_RE, (run: string, offset: number, whole: string) => this.scrubWordAmount(run, offset, whole));
+    scrubbed = scrubbed.replace(SMALL_NUMBER_RE, (match: string, offset: number, whole: string) => (
+      isMoneyContext(whole.slice(0, offset), whole.slice(offset + match.length)) ? this.tokenFor('Q', match) : match
+    ));
+    return scrubbed.replace(/[-]/g, (char) => kept[char.charCodeAt(0) - 0xe000] ?? char);
+  }
+
+  /** One run of number words: masked when it has a scale ("five thousand") or reads as money ("fifty a week"). */
+  private scrubWordAmount(run: string, offset: number, whole: string) {
+    const [, lead = '', amount = '', tail = ''] = RUN_EDGE_RE.exec(run) ?? [];
+    const before = whole.slice(0, offset) + lead;
+    const after = tail + whole.slice(offset + run.length);
+    if (NOT_MONEY_TAIL_RE.test(after)) return run;
+    if (!NUMBER_WORD_RE.test(amount)) {
+      // Only "a hundred", "a million" or "half a million"; "a grand plan" and "half my income" stay.
+      const bareScale = SCALE_ONLY_RE.test(amount) && (lead.length > 0 || /^half\b/i.test(amount));
+      return bareScale ? `${lead}${this.tokenFor('Q', amount)}${tail}` : run;
+    }
+    if (!SCALE_WORD_RE.test(amount) && !isMoneyContext(before, after)) return run;
+    return `${lead}${this.tokenFor('Q', amount)}${tail}`;
   }
 
   scrubHistory(history: readonly RagChatMessage[]): RagChatMessage[] {
@@ -325,7 +432,12 @@ export class MaskingSession {
       .replace(BRACKET_CLAUSE_RE, '')
       .replace(BETWEEN_CLAUSE_RE, '')
       .replace(PERCENT_BAND_CLAUSE_RE, '')
+      .replace(EXPECTED_MONEY_BAND_RE, '')
+      .replace(PROJECTED_SHARE_BAND_RE, '')
+      .replace(MONTHS_BAND_STEP_RE, '')
       .replace(MONTHS_BAND_CLAUSE_RE, '')
+      .replace(MONTHS_BAND_ASIDE_RE, '')
+      .replace(MONTHS_BAND_SENTENCE_RE, '')
       .replace(REPRESENTED_BY_RE, 'is ')
       .replace(BAND_SENTENCE_RE, stripBandSentence)
       .replace(FIGURE_BAND_RE, '$1')

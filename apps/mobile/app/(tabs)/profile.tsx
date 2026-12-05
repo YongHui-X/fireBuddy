@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { findCountry, getInitials, LEGAL_CONTACT_EMAIL, NICKNAME_MAX_LENGTH, normaliseNickname } from '@firebuddy/shared';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import { Bell, ClipboardList, Lightbulb, Database, Eraser, FileDown, FileText, FileUp, Globe, Landmark, Mail, Moon, Pencil, ShieldCheck, Sparkles, Sprout, TrendingUp, Wallet } from 'lucide-react-native';
+import { Bell, ClipboardList, Lightbulb, Database, Eraser, FileDown, FileSpreadsheet, FileText, FileUp, Globe, Landmark, Mail, Moon, Pencil, ShieldCheck, Sparkles, Sprout, TrendingUp, Wallet } from 'lucide-react-native';
 import { useState } from 'react';
 import { Linking, Pressable, StyleSheet, Switch, View } from 'react-native';
 
@@ -10,6 +10,7 @@ import { AscentMark, DoudouMark } from '@/components/brand/BrandMarks';
 import { Screen } from '@/components/layout/Screen';
 import { DoudouConsentDialog } from '@/components/ember/DoudouConsent';
 import { BackupSheet } from '@/components/profile/BackupSheet';
+import { CurrencySettingsSheet } from '@/components/profile/CurrencySettingsSheet';
 import { RegionSheet } from '@/components/profile/RegionSheet';
 import { useTour } from '@/components/tour/TourProvider';
 import { Button } from '@/components/ui/Button';
@@ -43,6 +44,7 @@ export default function ProfileScreen() {
   const { nickname, setNickname, resetTour, resetProfile, setRegion, reminderOn, setReminderOn, tipsOff, setTipsOn } = useUserProfile();
   const region = useRegion();
   const [regionOpen, setRegionOpen] = useState(false);
+  const [currencyOpen, setCurrencyOpen] = useState(false);
   const { startTour } = useTour();
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const doudou = useAiPreference();
@@ -66,7 +68,7 @@ export default function ProfileScreen() {
     }
     const granted = await requestReminderPermission().catch(() => false);
     setReminderOn(granted);
-    if (!granted) notify('Notifications are blocked. Allow them for FireBuddy in your phone settings.');
+    if (!granted) notify('Notifications are blocked. Allow them for FireBuddy in your phone settings.', 'error');
   };
 
   return (
@@ -101,6 +103,7 @@ export default function ProfileScreen() {
       <View style={styles.section}>
         <AppText variant="overline" tone="ink2" style={styles.sectionTitle}>Money tools</AppText>
         <Card padded={false}>
+          <SettingRow icon={Globe} label="Currency settings" detail={`Account: ${region.currency}`} chevron first onPress={() => setCurrencyOpen(true)} />
           <SettingRow icon={Landmark} label="Wealth" detail="Assets and liabilities" chevron first onPress={() => router.push('/wealth')} />
           <SettingRow
             leading={(
@@ -133,7 +136,7 @@ export default function ProfileScreen() {
           </View>
           <SettingRow
             icon={Globe}
-            label="Country and currency"
+            label="Country"
             detail={`${findCountry(region.country)?.name ?? 'Singapore'} · ${region.currency}`}
             chevron
             onPress={() => setRegionOpen(true)}
@@ -213,6 +216,7 @@ export default function ProfileScreen() {
         <AppText variant="overline" tone="ink2" style={styles.sectionTitle}>Your data</AppText>
         <Card padded={false}>
           <SettingRow icon={FileDown} label="Back up to a file" detail="Encrypted with a passphrase. Save it to iCloud Drive, Google Drive or Files." chevron first onPress={() => setBackupMode('backup')} />
+          <SettingRow icon={FileSpreadsheet} label="Import transactions" detail="From Excel, CSV or a Money Manager backup. Adds to your records." chevron onPress={() => router.push('/import-transactions')} />
           <SettingRow
             icon={FileUp}
             label="Restore from a file"
@@ -222,7 +226,7 @@ export default function ProfileScreen() {
               void backup.pickBackup().then((picked) => {
                 if (!picked) return;
                 if ('error' in picked) {
-                  notify(picked.error);
+                  notify(picked.error, 'error');
                   return;
                 }
                 setRestoreText(picked.text);
@@ -259,7 +263,7 @@ export default function ProfileScreen() {
             label="Contact us"
             detail={LEGAL_CONTACT_EMAIL}
             chevron
-            onPress={() => { Linking.openURL(`mailto:${LEGAL_CONTACT_EMAIL}?subject=FireBuddy`).catch(() => notify(`Email us at ${LEGAL_CONTACT_EMAIL}`)); }}
+            onPress={() => { Linking.openURL(`mailto:${LEGAL_CONTACT_EMAIL}?subject=FireBuddy`).catch(() => notify(`Email us at ${LEGAL_CONTACT_EMAIL}`, 'info')); }}
           />
         </Card>
       </View>
@@ -321,6 +325,7 @@ export default function ProfileScreen() {
           void doudou.turnOff().then(() => notify('DouDou is off. Nothing leaves this phone.'));
         }}
       />
+      {currencyOpen ? <CurrencySettingsSheet onClose={() => setCurrencyOpen(false)} /> : null}
       {regionOpen ? (
         <RegionSheet
           initial={{ country: region.country, currency: region.currency }}
@@ -328,7 +333,7 @@ export default function ProfileScreen() {
           onSave={(choice) => {
             setRegion(choice.country, choice.currency);
             setRegionOpen(false);
-            notify(`Showing amounts in ${choice.currency}.`);
+            notify('Country updated.');
           }}
         />
       ) : null}

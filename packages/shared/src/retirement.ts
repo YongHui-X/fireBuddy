@@ -1,5 +1,41 @@
 import type { FireCalculationResult, FireType, RetirementPlan } from './types';
 
+/** Sum selected planner-only assets without changing the Wealth balance sheet. */
+export function planningAssetTotal(plan: Pick<RetirementPlan, 'planningAssets'>): number {
+  return (plan.planningAssets ?? []).reduce((total, asset) => total + (asset.selected ? asset.amount : 0), 0);
+}
+
+type SalaryProjectionPlan = Pick<RetirementPlan, 'pay' | 'salaryIncrement' | 'inflation'>
+  & Partial<Pick<RetirementPlan, 'salaryGrowth' | 'salaryCeiling' | 'salaryRaisesStopAge' | 'birthMonth'>>;
+
+/** Project one salary path for the outlook and CPF, stopping nominal raises at the chosen age. */
+export function projectGrossMonthlySalary(plan: SalaryProjectionPlan, effectiveDate: string, targetMonth: string): number | null {
+  if (!plan.pay || !Number.isFinite(plan.pay.grossMonthly) || plan.pay.grossMonthly < 0) return null;
+  const start = monthIndex(effectiveDate);
+  let end = monthIndex(targetMonth);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  if (plan.salaryRaisesStopAge !== undefined) {
+    if (!plan.birthMonth || !Number.isInteger(plan.salaryRaisesStopAge) || plan.salaryRaisesStopAge < 18 || plan.salaryRaisesStopAge > 100) return null;
+    const stop = monthIndex(plan.birthMonth) + plan.salaryRaisesStopAge * 12;
+    if (!Number.isFinite(stop)) return null;
+    end = Math.min(end, stop);
+  }
+  const years = Math.max(0, end - start) / 12;
+  // Older non-mobile callers keep their prior fallback. Mobile always supplies an explicit choice.
+  const rate = plan.salaryGrowth === 'flat' ? 0 : plan.salaryGrowth === 'inflation' ? plan.inflation
+    : plan.salaryGrowth === 'custom' ? plan.salaryIncrement : plan.salaryIncrement ?? plan.inflation;
+  if (rate === undefined || !Number.isFinite(rate) || rate < 0 || rate > 0.3) return null;
+  let pay = plan.pay.grossMonthly * (1 + rate) ** years;
+  if (plan.salaryCeiling && plan.salaryGrowth !== 'flat') {
+    const cap = plan.salaryCeiling;
+    if (!Number.isFinite(cap.amount) || cap.amount < plan.pay.grossMonthly || !['today', 'future'].includes(cap.basis)) return null;
+    if (cap.basis === 'today' && (!Number.isFinite(plan.inflation) || plan.inflation < 0 || plan.inflation > 0.2)) return null;
+    // Freeze both salary growth and the inflation-adjusted cap when raises stop.
+    pay = Math.min(pay, cap.amount * (cap.basis === 'today' ? (1 + plan.inflation) ** years : 1));
+  }
+  return pay;
+}
+
 export const CALCULATION_VERSION = 'sg-monthly.v2' as const;
 /** Convert a Singapore calendar month to an integer without timezone arithmetic. */
 export function monthIndex(month: string): number {
@@ -28,9 +64,15 @@ export function validateRetirementPlan(plan: RetirementPlan, asOf: string): stri
   if (![plan.beforeReturn, plan.afterReturn].every(v => Number.isFinite(v) && v >= -0.2 && v <= 0.3) || !Number.isFinite(plan.inflation) || plan.inflation < 0 || plan.inflation > 0.2) return 'Returns must be between -20% and 30%, inflation between 0% and 20%.';
   if (!['unknown', 'standard', 'escalating', 'basic'].includes(plan.cpfPlan) || !Number.isInteger(plan.cpfStartAge) || plan.cpfStartAge < 65 || plan.cpfStartAge > 70 || !Number.isFinite(plan.cpfMonthlyPayout) || plan.cpfMonthlyPayout < 0) return 'Review CPF payout and commencement age.';
   if (plan.portfolioOverride !== null && (!Number.isFinite(plan.portfolioOverride.amount) || plan.portfolioOverride.amount < 0 || plan.portfolioOverride.amount > 99999999 || !/^\d{4}-\d{2}-\d{2}$/.test(plan.portfolioOverride.date) || !Number.isFinite(Date.parse(plan.portfolioOverride.date)) || new Date(plan.portfolioOverride.date).toISOString().slice(0, 10) !== plan.portfolioOverride.date || plan.portfolioOverride.date > asOf)) return 'Enter a nonnegative portfolio total dated on or before today.';
+  if ((plan.planningAssets ?? []).length > 20 || (plan.planningAssets ?? []).some((asset) => !asset.id || !asset.name.trim() || !Number.isFinite(asset.amount) || asset.amount < 0 || asset.amount > 99999999 || typeof asset.selected !== 'boolean' || (asset.type !== undefined && !['cash', 'investment', 'property', 'cpf', 'other', 'retirement_account'].includes(asset.type)))) return 'Review the assets added to this plan.';
   if (plan.otherIncome.length > 20 || plan.otherIncome.some(i => !month(i.startMonth) || !month(i.endMonth) || i.endMonth <= i.startMonth || !Number.isFinite(i.monthlyAmount) || i.monthlyAmount < 0 || !Number.isFinite(i.annualGrowth) || i.annualGrowth < -0.2 || i.annualGrowth > 0.3 || (i.priceMonth !== undefined && !month(i.priceMonth)))) return 'Review other income amounts, dates and growth.';
   if (plan.coastMonth !== undefined && (!month(plan.coastMonth) || monthIndex(plan.coastMonth) <= birth)) return 'Enter the age you’ll stop investing.';
   if (plan.contributionGrowth !== undefined && (!Number.isFinite(plan.contributionGrowth) || plan.contributionGrowth < 0 || plan.contributionGrowth > 0.3)) return 'The yearly increase in your investment must be between 0% and 30%.';
+  if (plan.salaryIncrement !== undefined && (!Number.isFinite(plan.salaryIncrement) || plan.salaryIncrement < 0 || plan.salaryIncrement > 0.3)) return 'Annual salary increment must be between 0% and 30%.';
+  if (plan.salaryGrowth !== undefined && !['flat', 'inflation', 'custom'].includes(plan.salaryGrowth)) return 'Choose how your salary changes.';
+  if (plan.salaryGrowth === 'custom' && plan.salaryIncrement === undefined) return 'Enter an annual salary increment for custom growth.';
+  if (plan.salaryCeiling && (!Number.isFinite(plan.salaryCeiling.amount) || plan.salaryCeiling.amount <= 0 || plan.salaryCeiling.amount > 99999999 || plan.salaryCeiling.amount < (plan.pay?.grossMonthly ?? 0) || !['today', 'future'].includes(plan.salaryCeiling.basis))) return 'Salary ceiling must be at least your current gross monthly pay and use today or future money.';
+  if (plan.salaryRaisesStopAge !== undefined && (!Number.isInteger(plan.salaryRaisesStopAge) || plan.salaryRaisesStopAge < 18 || plan.salaryRaisesStopAge > 100)) return 'Set the income ceiling age to a whole number from 18 to 100.';
   const lumps = plan.lumpSums ?? [];
   // 20 typed amounts plus the phone's own CPF withdrawal at 55 and home cash (PRD 6.6.1, 24 and 31).
   if (lumps.length > 22 || lumps.some(l => !month(l.month) || !month(l.priceMonth) || !['in', 'out'].includes(l.direction) || !Number.isFinite(l.amount) || l.amount < 0 || l.amount > 99999999)) return 'Review your big costs and money coming in: each needs a year and an amount.';
@@ -47,7 +89,8 @@ export function validateRetirementPlan(plan: RetirementPlan, asOf: string): stri
   if (cpf && (![cpf.oa, cpf.sa, cpf.ma].every(amount) || !month(cpf.month))) return 'Enter your CPF OA, SA and MA balances.';
   const home = plan.property;
   if (home && ([home.budget, home.oaDownpayment, home.cashUpfront].some((value) => value !== undefined && !amount(value)))) return 'Review your home budget and downpayment amounts.';
-  if (home && (!['own', 'plan', 'none'].includes(home.status) || !amount(home.oaMonthly) || (home.status !== 'none' && home.oaMonthly > 0 && (!month(home.fromMonth) || !month(home.untilMonth) || home.untilMonth <= home.fromMonth)))) return 'Review the CPF you use for your home loan: an amount and the years it starts and stops.';
+  if (home && (!['own', 'plan', 'none'].includes(home.status) || !amount(home.oaMonthly) || !amount(home.cashMonthly ?? 0) || (home.status !== 'none' && (home.oaMonthly > 0 || (home.cashMonthly ?? 0) > 0) && (!month(home.fromMonth) || !month(home.untilMonth) || home.untilMonth <= home.fromMonth)))) return 'Review your home loan payment and the years it starts and stops.';
+  if (plan.deferredAssets?.some((item) => !amount(item.amount) || !month(item.availableMonth))) return 'Review the access age for each retirement account in Wealth.';
   return null;
 }
 
@@ -69,6 +112,11 @@ export function buildSchedule(plan: RetirementPlan, effectiveDate: string) {
   const stepUp = plan.contributionGrowth ?? 0;
   const weight = (offset: number) => (1 + stepUp) ** Math.floor(offset / 12);
   const lumps = (plan.lumpSums ?? []).map(l => ({ index: monthIndex(l.month), sign: l.direction === 'in' ? 1 : -1, amount: l.amount, price: monthIndex(l.priceMonth) }));
+  const before = (1 + plan.beforeReturn) ** (1 / 12);
+  const after = (1 + plan.afterReturn) ** (1 / 12);
+  const deferred = (plan.deferredAssets ?? []).map((item) => ({ index: monthIndex(item.availableMonth), amount: item.amount }));
+  const home = plan.property;
+  const n = monthIndex(plan.retirementMonth) - now;
   const healthcare = plan.healthcare && plan.healthcare.monthlyAmount > 0
     ? { amount: plan.healthcare.monthlyAmount, growth: (1 + plan.healthcare.growth) ** (1 / 12), price: monthIndex(plan.healthcare.priceMonth) } : null;
   // Cash flows occur at the end of each labelled month; end age is exclusive.
@@ -81,12 +129,15 @@ export function buildSchedule(plan: RetirementPlan, effectiveDate: string) {
     const other = plan.otherIncome.reduce((sum, income) => index >= monthIndex(income.startMonth) && index < monthIndex(income.endMonth)
       ? sum + income.monthlyAmount * (income.priceMonth ? inflation ** (monthIndex(income.startMonth) - monthIndex(income.priceMonth)) : 1) * (1 + income.annualGrowth) ** ((index - monthIndex(income.startMonth)) / 12) : sum, 0);
     // A one-off amount is in today's money like spending, so it is inflated the same way.
-    const lump = lumps.reduce((sum, l) => l.index === index ? sum + l.sign * l.amount * inflation ** (index - l.price + 1) : sum, 0);
+    const lump = lumps.reduce((sum, l) => l.index === index ? sum + l.sign * l.amount * inflation ** (index - l.price + 1) : sum, 0)
+      + deferred.reduce((sum, item) => item.index === index
+        ? sum + item.amount * before ** Math.min(index - now + 1, n) * after ** Math.max(0, index - now + 1 - n) : sum, 0);
     // Insurance and healthcare grow at their own rate from the month they were typed (PRD 6.6.1, 25).
     const health = healthcare ? healthcare.amount * healthcare.growth ** (index - healthcare.price + 1) : 0;
-    return { month: calendarMonth(index), expenses: plan.monthlySpending * inflation ** (index - monthIndex(plan.spendingMonth) + 1) + health, cpf, other, lump, health };
+    const homeCash = home && index >= monthIndex(plan.retirementMonth) && (home.cashMonthly ?? 0) > 0 && index >= monthIndex(home.fromMonth) && index < monthIndex(home.untilMonth)
+      ? home.cashMonthly! * inflation ** (index - now + 1) : 0;
+    return { month: calendarMonth(index), expenses: plan.monthlySpending * inflation ** (index - monthIndex(plan.spendingMonth) + 1) + health + homeCash, cpf, other, lump, health };
   });
-  const n = monthIndex(plan.retirementMonth) - now;
   // Coast FIRE stops investing at the Coast age (PRD 6.6.1, 33); a Coast age past retirement or before now
   // is clamped. Without one, contributions run on, as the earliest-date search expects.
   const coast = plan.coastMonth ? Math.max(0, Math.min(n, monthIndex(plan.coastMonth) - now)) : rows.length;
@@ -113,7 +164,7 @@ export function calculateRetirement(plan: RetirementPlan | null | undefined, ass
   result.currentInvestableAssets = money(starting);
   const { now, n, coast, rows: schedule, contributions, weight, inflation } = buildSchedule(plan, effectiveDate);
   const before = (1 + plan.beforeReturn) ** (1 / 12), after = (1 + plan.afterReturn) ** (1 / 12);
-  const hasLumps = (plan.lumpSums ?? []).length > 0;
+  const hasLumps = (plan.lumpSums ?? []).length > 0 || (plan.deferredAssets ?? []).some((item) => monthIndex(item.availableMonth) < monthIndex(plan.birthMonth) + plan.endAge * 12);
   const hasHealth = (plan.healthcare?.monthlyAmount ?? 0) > 0;
   // A nonnegative requirement each month prevents later income funding an earlier deficit.
   const targets = new Array<number>(schedule.length + 1).fill(0);
@@ -149,6 +200,7 @@ export function calculateRetirement(plan: RetirementPlan | null | undefined, ass
     earliestRetirementMonth: earliest === null ? null : calendarMonth(now + earliest), estimatedFiYear: earliest === null ? null : Math.floor((now + earliest) / 12) });
   warn('smooth_returns', 'Smooth returns do not capture market sequence risk or guarantee funding beyond the selected end age. Negative balances show unfunded cash flows, not available borrowing.');
   warn('selected_assets', 'Only the assets you selected in setup count as retirement capital. Check that restricted resources, property and emergency reserves you included can really be spent.');
+  if (plan.deferredAssets?.some((item) => monthIndex(item.availableMonth) >= monthIndex(plan.birthMonth) + plan.endAge * 12)) warn('retirement_account_after_end', 'A selected retirement account becomes available after this plan ends, so its balance is not counted.');
   if (plan.cpfPlan === 'unknown') warn('cpf_not_included', 'CPF income not included: payout is not yet known.');
   if (plan.cpfPlan === 'basic') warn('cpf_basic_level', 'Basic payouts fall once your CPF balances drop below S$60,000, usually late in life. The plan treats them as level.');
   if (plan.portfolioOverride && (Date.parse(effectiveDate) - Date.parse(plan.portfolioOverride.date)) / 86400000 > 35) warn('stale_snapshot', 'The planning-only portfolio total is older than 35 days; it is not automatically grown to today.');

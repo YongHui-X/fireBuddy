@@ -7,7 +7,7 @@ import {
   recurringFrequencyLabels,
   rescheduleRecurringRule,
   resumeRecurringRule,
-  sanitizeAmountInput,
+  roundCurrency,
   type Account,
   type Category,
   type RecurringFrequency,
@@ -20,7 +20,9 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { radii, spacing } from '@/constants/tokens';
 import { usePrivacy } from '@/lib/privacy';
 import { useTheme } from '@/lib/theme';
+import { useTransactionAmount } from '../../hooks/use-transaction-amount';
 
+import { ForeignAmountFields } from './ForeignAmountFields';
 import { AmountText } from '../ui/AmountText';
 import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
@@ -119,23 +121,32 @@ function RuleRow({ rule, category, account, first, onPress }: { rule: RecurringR
 
 function RuleEditor({ rule, onBack, onSave, onStop }: { rule: RecurringRule; onBack: () => void; onSave: (rule: RecurringRule) => void; onStop: (rule: RecurringRule) => void }) {
   const { theme } = useTheme();
-  const { currency } = usePrivacy();
+  const { currency, money } = usePrivacy();
   const [description, setDescription] = useState(rule.template.description);
   const [amount, setAmount] = useState(rule.template.amount);
+  const [foreign, setForeign] = useState({ originalAmount: rule.template.originalAmount, originalCurrency: rule.template.originalCurrency });
   const [frequency, setFrequency] = useState<RecurringFrequency>(rule.frequency);
   const [hasEnd, setHasEnd] = useState(rule.endDate !== null);
   const [endDate, setEndDate] = useState(rule.endDate ?? '');
   const [error, setError] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
+  const amountEntry = useTransactionAmount({ ...rule.template, ...foreign, categoryId: rule.template.categoryId ?? '', date: rule.startDate, amount }, currency, (next) => {
+    setForeign({ originalAmount: next.originalAmount, originalCurrency: next.originalCurrency });
+    setAmount(next.amount);
+    setError(null);
+  }, rule.id);
 
   function save(patch?: Partial<RecurringRule>) {
-    const value = Number(amount);
+    const resolved = amountEntry.resolvedDraft;
+    const value = Number(resolved.amount);
     if (!description.trim()) return setError('Give it a name.');
-    if (!Number.isFinite(value) || value <= 0) return setError('Enter an amount above zero.');
+    if (!Number.isFinite(value) || value <= 0) return setError(amountEntry.error || (amountEntry.loading ? 'Getting the exchange estimate. Try again shortly.' : 'Enter an amount above zero.'));
     if (hasEnd && !endDate) return setError('Choose an end date, or turn off Set an end date.');
+    let canonical: string;
+    try { canonical = roundCurrency(resolved.amount, currency); if (foreign.originalCurrency) roundCurrency(foreign.originalAmount ?? '', foreign.originalCurrency); } catch (problem) { return setError(problem instanceof Error ? problem.message : 'Invalid amount.'); }
     const now = new Date().toISOString();
     // An end date already passed simply ends the repeat; copies recorded before it stay.
-    const edited: RecurringRule = { ...rule, template: { ...rule.template, description: description.trim(), amount: value.toFixed(2) }, endDate: hasEnd ? endDate : null, updatedAt: now };
+    const edited: RecurringRule = { ...rule, template: { ...rule.template, ...foreign, description: description.trim(), amount: canonical }, endDate: hasEnd ? endDate : null, updatedAt: now };
     onSave({ ...rescheduleRecurringRule(edited, frequency, now), ...patch });
   }
 
@@ -144,7 +155,11 @@ function RuleEditor({ rule, onBack, onSave, onStop }: { rule: RecurringRule; onB
       <Button label="All repeats" icon={ChevronLeft} variant="text" size="compact" onPress={onBack} />
       {rule.paused ? <Chip label="Paused: nothing is added until you resume" tone="warning" /> : null}
       <TextField label="Name" value={description} onChangeText={(text) => { setDescription(text); setError(null); }} maxLength={120} />
-      <TextField label={`Amount (${currency})`} value={amount} onChangeText={(text) => { setAmount(sanitizeAmountInput(text)); setError(null); }} keyboardType="decimal-pad" />
+      <ForeignAmountFields currency={currency} draft={{ ...rule.template, ...foreign, categoryId: rule.template.categoryId ?? '', date: rule.startDate, amount }} onChange={(next) => { setForeign({ originalAmount: next.originalAmount, originalCurrency: next.originalCurrency }); setAmount(next.amount); setError(null); }} />
+      <TextField label={`Amount (${amountEntry.currency})`} value={amountEntry.value} onChangeText={amountEntry.changeAmount} keyboardType="decimal-pad" />
+      {amountEntry.equivalent ? <AppText variant="caption" tone="ink3">{`≈ ${money(amountEntry.equivalent)} est.`}</AppText> : null}
+      {amountEntry.loading ? <AppText variant="caption" tone="ink3">{`Getting ${currency} estimate…`}</AppText> : null}
+      {amountEntry.error ? <><AppText variant="caption" tone="ink2">{amountEntry.error}</AppText><Button label="Retry" variant="text" size="compact" onPress={amountEntry.retry} /></> : null}
       <View style={styles.field}>
         <AppText variant="label">How often</AppText>
         <View style={styles.choices} accessibilityRole="radiogroup">

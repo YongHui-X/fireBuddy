@@ -3,7 +3,7 @@ import { Check } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { radii, spacing, tint } from '@/constants/tokens';
+import { glyphColor, radii, spacing, tint } from '@/constants/tokens';
 import { useTheme } from '@/lib/theme';
 
 import { BottomSheet } from '../ui/BottomSheet';
@@ -20,14 +20,16 @@ export interface AccountDeleteSheetProps {
   onCancel: () => void;
   /** `moveTo` is the account that takes over its transactions and default flag, or null when nothing needs moving. */
   onConfirm: (moveTo: string | null) => void;
+  /** When set, offers "Delete them too": its transactions are deleted instead of moved (a credit card, PRD 6.4.2). */
+  onDeleteAll?: () => void;
 }
 
 /**
  * Confirms deleting an account. When transactions use it, or it is the default, the user picks
  * which account takes them over, so nothing is ever left pointing at a missing account.
  */
-export function AccountDeleteSheet({ account, accounts, transactions, ruleAccountIds = [], onCancel, onConfirm }: AccountDeleteSheetProps) {
-  const { theme } = useTheme();
+export function AccountDeleteSheet({ account, accounts, transactions, ruleAccountIds = [], onCancel, onConfirm, onDeleteAll }: AccountDeleteSheetProps) {
+  const { theme, scheme } = useTheme();
   const check = account ? checkAccountDeletion(accounts, transactions, account.id, ruleAccountIds) : null;
   const plan = check?.ok ? check : null;
   const [chosen, setMoveTo] = useState<string | null>(null);
@@ -41,13 +43,15 @@ export function AccountDeleteSheet({ account, accounts, transactions, ruleAccoun
 
   if (!account) return null;
 
+  // Its balance in Wealth goes with it (owner, 29 Nov 2026).
+  const wealthNote = account.type === 'credit_card' ? '' : ' Its balance in Wealth is removed too.';
   const message = !plan
     ? (check && !check.ok ? check.reason : '')
     : plan.usedBy > 0 || plan.usedByRepeats > 0
-      ? `${usageText(plan.usedBy, plan.usedByRepeats)} use “${account.name}”. Choose where they move to.`
+      ? `${usageText(plan.usedBy, plan.usedByRepeats)} use “${account.name}”. ${onDeleteAll ? 'Move them to another account, or delete them too.' : 'Choose where they move to.'}${wealthNote}`
       : account.isDefault
-        ? `“${account.name}” is your default account. Choose the new default.`
-        : `Delete “${account.name}”? No transactions use it, so nothing else changes.`;
+        ? `“${account.name}” is your default account. Choose the new default.${wealthNote}`
+        : `Delete “${account.name}”? No transactions use it.${wealthNote}`;
 
   return (
     <BottomSheet
@@ -63,6 +67,7 @@ export function AccountDeleteSheet({ account, accounts, transactions, ruleAccoun
             disabled={!plan || (plan.needsTarget && !moveTo)}
             onPress={() => onConfirm(plan?.needsTarget ? moveTo : null)}
           />
+          {onDeleteAll && plan && (plan.usedBy > 0 || plan.usedByRepeats > 0) ? <Button label="Delete them too" variant="secondary" block onPress={onDeleteAll} /> : null}
           <Button label="Cancel" variant="secondary" block onPress={onCancel} />
         </View>
       )}
@@ -83,7 +88,7 @@ export function AccountDeleteSheet({ account, accounts, transactions, ruleAccoun
                   style={[styles.row, index > 0 ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.line } : null, selected ? { backgroundColor: theme.accentSoft } : null]}
                 >
                   <View style={[styles.icon, { backgroundColor: tint(option.color, 0.18) }]}>
-                    <Icon size={18} color={option.color} strokeWidth={1.9} />
+                    <Icon size={18} color={glyphColor(option.color, scheme)} strokeWidth={1.9} />
                   </View>
                   <AppText variant="bodySemibold" numberOfLines={1} style={styles.name}>{option.name}</AppText>
                   {selected ? <Check size={18} color={theme.accentText} strokeWidth={2.4} /> : null}

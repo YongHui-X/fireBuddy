@@ -18,7 +18,6 @@ export interface TrendChartProps {
   describePeriod: (point: ExpenseSeriesPoint) => string;
 }
 
-const compact = (value: number) => (value >= 1000 ? `$${(value / 1000).toFixed(value >= 10000 ? 0 : 1)}k` : `$${Math.round(value)}`);
 
 /**
  * The web's expense area chart as bars, which read better at phone width and give each day a
@@ -27,7 +26,7 @@ const compact = (value: number) => (value >= 1000 ? `$${(value / 1000).toFixed(v
  */
 export function TrendChart({ points, average, height = 170, describePeriod }: TrendChartProps) {
   const { theme } = useTheme();
-  const { money, hidden } = usePrivacy();
+  const { reportMoney: money, hidden } = usePrivacy();
   const [width, setWidth] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
 
@@ -92,7 +91,7 @@ export function TrendChart({ points, average, height = 170, describePeriod }: Tr
                 </SvgText>
               ) : null)}
               {!hidden ? (
-                <SvgText x={width - pad.right} y={pad.top + 9} fontSize={10} fontFamily={fonts.body.regular} fill={theme.ink3} textAnchor="end">{compact(max)}</SvgText>
+                <SvgText x={width - pad.right} y={pad.top + 9} fontSize={10} fontFamily={fonts.body.regular} fill={theme.ink3} textAnchor="end">{money(max, 0)}</SvgText>
               ) : null}
             </Svg>
             {/* Full-height touch columns, so even a tiny bar is easy to hit. */}

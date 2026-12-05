@@ -17,6 +17,7 @@ export const categoryIconOptions = [
   { id: 'phone', label: 'Phone & Internet' },
   { id: 'health', label: 'Healthcare' },
   { id: 'insurance', label: 'Insurance' },
+  { id: 'subscriptions', label: 'Subscriptions' },
   { id: 'fitness', label: 'Fitness' },
   { id: 'entertainment', label: 'Entertainment' },
   { id: 'gaming', label: 'Gaming' },
@@ -64,22 +65,20 @@ export function resolveCategoryIconId(icon?: string | null): CategoryIconId {
   return isCategoryIconId(mapped) ? mapped : 'others';
 }
 
-/** Swatches offered when creating a custom category: the chart palette first, then extra tones. */
+/**
+ * Swatches offered for a custom category or account: the chart palette first, then the neutral and
+ * two more lively tones (mint, periwinkle). Dull and lookalike tones were dropped (31 Oct 2026).
+ */
 export const categoryColors = [
-  '#d95926',
-  '#3987e5',
-  '#d55181',
-  '#c98500',
-  '#199e70',
-  '#9085e9',
-  '#e66767',
+  '#fe860b',
+  '#268bfc',
+  '#e5535c',
+  '#ac84f9',
+  '#e5c226',
+  '#3ecce2',
+  '#40a449',
+  '#f587c3',
   '#7a869a',
-  '#3C8A61',
-  '#2A9D8F',
-  '#4F6DB8',
-  '#7B61A8',
-  '#B85C8A',
-  '#D97745',
-  '#67B47C',
-  '#25543D',
+  '#4fd1a5',
+  '#8fb3ff',
 ] as const;

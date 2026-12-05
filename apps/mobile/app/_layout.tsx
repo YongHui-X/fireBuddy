@@ -19,14 +19,16 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
+import { CurrencyConfirmation } from '@/components/profile/CurrencySettingsSheet';
 import { LaunchScreen } from '@/components/brand/LaunchScreen';
+import { LoadError } from '@/components/brand/LoadError';
 import { TourOverlay } from '@/components/tour/TourOverlay';
 import { LegalNotice, useLegalNoticePending } from '@/components/profile/LegalNotice';
 import { ReminderPrompt } from '@/components/profile/ReminderPrompt';
 import { TourProvider } from '@/components/tour/TourProvider';
 import { Toast } from '@/components/ui/Toast';
 import { AiPreferenceProvider, useAiPreference } from '@/lib/ai-preference';
-import { FireBuddyStoreProvider, useFireBuddy } from '@/lib/fire-buddy-store';
+import { FireBuddyStoreProvider, useFireBuddyStatus } from '@/lib/fire-buddy-store';
 import { finishLaunch } from '@/lib/launch-state';
 import { toNavigationTheme } from '@/lib/navigation-theme';
 import { PrivacyProvider, usePrivacy } from '@/lib/privacy';
@@ -92,7 +94,7 @@ export default function RootLayout() {
  */
 function AppShell({ ready }: { ready: boolean }) {
   const { theme, scheme, hydrated: themeHydrated } = useTheme();
-  const { hydrated: storeHydrated, notification, dismissNotification } = useFireBuddy();
+  const { hydrated: storeHydrated, loadFailed, retryLoad, notification, dismissNotification } = useFireBuddyStatus();
   const { hydrated: privacyHydrated } = usePrivacy();
   const { hydrated: aiHydrated } = useAiPreference();
   const { hydrated: profileHydrated, welcomedAt } = useUserProfile();
@@ -107,7 +109,6 @@ function AppShell({ ready }: { ready: boolean }) {
   const [launching, setLaunching] = useState(true);
   // Stable, so the launch screen's effect never restarts the intro.
   const endLaunch = useCallback(() => setLaunching(false), []);
-  useDailyReminderSync();
   const legalPending = useLegalNoticePending();
 
   // After the launch layer is gone and the app's StatusBar has mounted, let screens such as Home
@@ -137,6 +138,8 @@ function AppShell({ ready }: { ready: boolean }) {
 
   return (
     <>
+      {/* Rescheduling notifications waits until the intro is gone, so it never competes with launch. */}
+      {launching ? null : <ReminderSync />}
       {allReady ? (
         <NavigationThemeProvider value={navigationTheme}>
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
@@ -147,23 +150,33 @@ function AppShell({ ready }: { ready: boolean }) {
             <Stack.Screen name="fire-plan-edit" options={{ presentation: 'card', animation: 'slide_from_right' }} />
             <Stack.Screen name="insights" options={{ presentation: 'card', animation: 'slide_from_right' }} />
             <Stack.Screen name="accounts" options={{ presentation: 'card', animation: 'slide_from_right' }} />
+            <Stack.Screen name="import-transactions" options={{ presentation: 'card', animation: 'slide_from_right' }} />
             <Stack.Screen name="plan" options={{ presentation: 'card', animation: 'slide_from_right' }} />
             <Stack.Screen name="ember" options={{ presentation: 'card', animation: 'slide_from_right' }} />
-            <Stack.Screen name="legal" options={{ presentation: 'card', animation: 'slide_from_right' }} />
+            <Stack.Screen name="legal" options={{ presentation: 'fullScreenModal', animation: 'slide_from_right' }} />
             <Stack.Screen name="welcome" options={{ presentation: 'fullScreenModal', animation: 'fade', gestureEnabled: false }} />
           </Stack>
           <TourOverlay />
           <LegalNotice hidden={launching} />
           {/* One prompt at a time: the updated-terms notice goes first. */}
+          <CurrencyConfirmation hidden={launching || legalPending} />
           <ReminderPrompt hidden={launching || legalPending} />
           {/* Screens start with the canvas colour under the status bar, so its icons follow the theme. The launch screen sets its own until it goes. */}
           {launching ? null : <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />}
-          <Toast message={notification?.message ?? null} onDismiss={dismissNotification} />
+          <Toast message={notification?.message ?? null} tone={notification?.tone} onDismiss={dismissNotification} />
         </NavigationThemeProvider>
       ) : null}
-      {launching ? <LaunchScreen ready={allReady} onDone={endLaunch} /> : null}
+      {/* The full intro is the first-run moment before the welcome; later launches just fade in. */}
+      {/* Saved records that cannot be read: wait on a retry, and never start from an empty dataset. */}
+      {loadFailed ? <LoadError onRetry={retryLoad} /> : launching ? <LaunchScreen ready={allReady} variant={welcomedAt ? 'quick' : 'full'} onDone={endLaunch} /> : null}
     </>
   );
+}
+
+/** Keep the reminder's transaction subscription outside the navigation shell. */
+function ReminderSync() {
+  useDailyReminderSync();
+  return null;
 }
 
 const styles = StyleSheet.create({

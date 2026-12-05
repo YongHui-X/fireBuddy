@@ -6,7 +6,7 @@ import { RegionPicker, type RegionChoice } from './RegionPicker';
 
 /**
  * Change country and currency from Profile. Mounted only while open, so it always starts from the
- * saved choice. Amounts are relabelled, never converted: FireBuddy has no exchange rates.
+ * saved country. Currency settings belong to the financial dataset and are edited separately.
  */
 export function RegionSheet({ initial, onClose, onSave }: { initial: RegionChoice; onClose: () => void; onSave: (choice: RegionChoice) => void }) {
   const [choice, setChoice] = useState<RegionChoice>(initial);
@@ -14,11 +14,11 @@ export function RegionSheet({ initial, onClose, onSave }: { initial: RegionChoic
     <BottomSheet
       open
       onClose={onClose}
-      title="Country and currency"
-      description="Changing currency relabels your amounts; it does not convert them."
+      title="Country"
+      description="Country controls regional features. Your account currency stays fixed; reporting currency is managed separately."
       footer={<Button label="Save" variant="primary" block onPress={() => onSave(choice)} />}
     >
-      <RegionPicker value={choice} onChange={setChoice} />
+      <RegionPicker countryOnly value={choice} onChange={setChoice} />
     </BottomSheet>
   );
 }

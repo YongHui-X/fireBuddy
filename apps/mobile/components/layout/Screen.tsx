@@ -1,11 +1,14 @@
 import { useFocusEffect, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import * as SystemUI from 'expo-system-ui';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { layout, radii, spacing, type Theme } from '@/constants/tokens';
+import { usePrivacy } from '@/lib/privacy';
+import { AppText } from '../ui/Text';
 import { useLaunchFinished } from '@/lib/launch-state';
 import { ThemeScope, useTheme } from '@/lib/theme';
 import { useTour } from '@/components/tour/TourProvider';
@@ -48,10 +51,14 @@ export function useScreenInsets() {
 /** Every screen starts with a status-bar inset in the canvas colour, or in the hero colour when it carries a hero. */
 export function Screen({ scroll = true, hero, heroTheme, heroTop = false, contentStyle, scrollKey, children }: ScreenProps) {
   const { theme } = useTheme();
+  const { reportNotice } = usePrivacy();
+  const reportSegments = useSegments();
+  const reportingPage = ['index', 'insights', 'fire-planner', 'plan', 'wealth', 'categories', 'transactions'].some((route) => reportSegments.includes(route as never)) || reportSegments.length === 1;
+  const currencyNotice = reportNotice && reportingPage ? <AppText variant="caption" tone="ink2">{reportNotice}</AppText> : null;
   // The tour spotlights controls near the top, so it always starts there and the page holds still
   // until it ends; a page left scrolled down would push step 2 off the top of the screen.
   const { active: touring } = useTour();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   useEffect(() => {
     if (touring) scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [touring]);
@@ -59,6 +66,7 @@ export function Screen({ scroll = true, hero, heroTheme, heroTop = false, conten
     if (scrollKey !== undefined) scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [scrollKey]);
   const heroColors = heroTheme ? { ...theme, ...heroTheme } : theme;
+  const topBackground = hero || heroTop ? heroColors.heroBg : theme.bg;
   const insets = useScreenInsets();
   const content = [styles.content, { paddingBottom: insets.contentBottom }, contentStyle];
 
@@ -69,8 +77,10 @@ export function Screen({ scroll = true, hero, heroTheme, heroTop = false, conten
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
+      // The native root view paints the iOS status-bar area outside this screen's React tree.
+      void SystemUI.setBackgroundColorAsync(topBackground).catch(() => undefined);
       return () => setFocused(false);
-    }, []),
+    }, [topBackground]),
   );
   const launchFinished = useLaunchFinished();
   const heroStatusBar = (Boolean(hero) || heroTop) && focused && launchFinished;
@@ -78,7 +88,7 @@ export function Screen({ scroll = true, hero, heroTheme, heroTop = false, conten
   return (
     <View style={[styles.screen, { backgroundColor: theme.bg }]}>
       {heroStatusBar ? <StatusBar style={heroColors.heroStatusBar} /> : null}
-      <View style={{ height: insets.top, backgroundColor: hero || heroTop ? heroColors.heroBg : theme.bg }} />
+      <View style={{ height: insets.top, backgroundColor: topBackground }} />
       {scroll ? (
         <ScrollView
           ref={scrollRef}
@@ -101,12 +111,12 @@ export function Screen({ scroll = true, hero, heroTheme, heroTop = false, conten
                 <ThemeScope overrides={heroTheme}>{hero}</ThemeScope>
               </View>
               {/* The canvas rises over the hero with rounded top corners, so the curve bends toward the hero. */}
-              <View style={[content, styles.contentAfterHero, { backgroundColor: theme.bg }]}>{children}</View>
+              <View style={[content, styles.contentAfterHero, { backgroundColor: theme.bg }]}>{currencyNotice}{children}</View>
             </>
-          ) : children}
+          ) : <>{currencyNotice}{children}</>}
         </ScrollView>
       ) : (
-        <View style={[styles.scroll, styles.staticContent]}>{children}</View>
+        <View style={[styles.scroll, styles.staticContent]}>{currencyNotice}{children}</View>
       )}
     </View>
   );
@@ -139,6 +149,9 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
   },
   content: {
     paddingHorizontal: layout.gutter,

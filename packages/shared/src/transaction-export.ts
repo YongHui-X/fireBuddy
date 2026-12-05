@@ -1,3 +1,4 @@
+import { currencyPrecision, effectiveCurrencyRate } from './currency';
 import type { Account, Category, Tag, Transaction, TransactionExportFilters } from './types';
 
 /** Column order of the portable CSV, identical to the authenticated backend export. */
@@ -22,6 +23,7 @@ export function buildTransactionCsv(
   categories: readonly Category[],
   accounts: readonly Account[],
   tags: readonly Tag[] = [],
+  accountCurrency?: string,
 ) {
   const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
   const accountNames = new Map(accounts.map((account) => [account.id, account.name]));
@@ -39,7 +41,7 @@ export function buildTransactionCsv(
         transaction.date,
         transaction.transactionType,
         transaction.description,
-        (transaction.transactionType === 'income' ? magnitude : -magnitude).toFixed(2),
+        (transaction.transactionType === 'income' ? magnitude : -magnitude).toFixed(accountCurrency ? currencyPrecision(accountCurrency) : 2),
         transaction.categoryId ? categoryNames.get(transaction.categoryId) ?? 'Uncategorised' : 'Uncategorised',
         transaction.categoryId ?? '',
         accountNames.get(transaction.accountId) ?? 'Unknown account',
@@ -48,9 +50,10 @@ export function buildTransactionCsv(
         orderedTags.map((tag) => tag.id).join(' | '),
         transaction.createdAt,
         transaction.updatedAt,
+        ...(accountCurrency ? [accountCurrency, transaction.originalAmount ?? '', transaction.originalCurrency ?? '', transaction.originalAmount && transaction.originalCurrency ? effectiveCurrencyRate(transaction.amount, transaction.originalAmount) : ''] : []),
       ];
     });
-  return `﻿${[[...transactionCsvColumns], ...rows]
+  return `﻿${[accountCurrency ? [...transactionCsvColumns.map((column) => column === 'Amount (SGD)' ? 'Amount' : column), 'Account Currency', 'Original Amount', 'Original Currency', 'Account Units Per Original Unit'] : [...transactionCsvColumns], ...rows]
     .map((row) => row.map((value, index) => escapeCsv(index === 4 ? value : protectSpreadsheetText(value))).join(','))
     .join('\r\n')}\r\n`;
 }

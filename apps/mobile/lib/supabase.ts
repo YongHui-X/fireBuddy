@@ -1,6 +1,4 @@
-// supabase-js builds URLs with the web URL API, which React Native only partly implements.
-import 'react-native-url-polyfill/auto';
-import { createClient, type SupportedStorage, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupportedStorage, SupabaseClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { devReachableUrl } from '@/lib/dev-url';
@@ -10,6 +8,8 @@ import { fetchWithTimeout } from '@/lib/fetch-timeout';
  * Supabase on the phone exists only for DouDou's invisible anonymous session. Records never go
  * through it. The client is created lazily, so a phone with DouDou off never touches Supabase or
  * the network. The session lives in the iOS Keychain or Android Keystore via expo-secure-store.
+ * supabase-js and its URL polyfill are required inside `getSupabase`, not imported at the top, so
+ * their large modules only run the first time DouDou needs a session, never during app launch.
  */
 
 const SUPABASE_URL = devReachableUrl(process.env.EXPO_PUBLIC_SUPABASE_URL ?? '');
@@ -74,6 +74,11 @@ export function hasSupabaseConfig() {
 export function getSupabase(): SupabaseClient | null {
   if (client) return client;
   if (!hasSupabaseConfig()) return null;
+  // supabase-js builds URLs with the web URL API, which React Native only partly implements.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require('react-native-url-polyfill/auto');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { createClient } = require('@supabase/supabase-js') as typeof import('@supabase/supabase-js');
   // No background refresh timer: `getSession` renews an expiring token when DouDou actually sends a
   // question, so a session left behind by a failed turn-on or a pending delete never calls out on its own.
   client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {

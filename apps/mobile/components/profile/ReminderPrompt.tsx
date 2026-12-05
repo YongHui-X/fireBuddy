@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { spacing } from '@/constants/tokens';
 import { remindersSupported, requestReminderPermission } from '@/lib/daily-reminder';
+import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { useUserProfile } from '@/lib/user-profile';
 
 import { Doudou } from '../brand/Doudou';
@@ -19,7 +20,8 @@ export function ReminderPrompt({ hidden }: { hidden: boolean }) {
   const { welcomedAt, tourDoneAt, reminderOn, setReminderOn } = useUserProfile();
   const { active: touring } = useTour();
   const [busy, setBusy] = useState(false);
-  const open = remindersSupported && !hidden && !touring && Boolean(welcomedAt && tourDoneAt) && reminderOn === null;
+  const { currencySettings } = useFireBuddy();
+  const open = !!currencySettings && remindersSupported && !hidden && !touring && Boolean(welcomedAt && tourDoneAt) && reminderOn === null;
 
   const answer = async (yes: boolean) => {
     if (!yes) {

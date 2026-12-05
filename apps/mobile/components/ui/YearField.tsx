@@ -10,6 +10,7 @@ export interface YearFieldProps {
   onChange: (value: string) => void;
   /** Month used when the value has none yet, "01" to "12". Defaults to January. */
   month?: string;
+  placeholder?: string;
   help?: string;
   info?: string;
   error?: string | null;
@@ -21,7 +22,7 @@ export interface YearFieldProps {
  * "YYYY-MM" so the engine is unchanged: an existing value keeps its month, a new one uses `month`.
  * Emits '' until four digits are typed.
  */
-export function YearField({ label, value, onChange, month = '01', help, info, error, style }: YearFieldProps) {
+export function YearField({ label, value, onChange, month = '01', placeholder = 'e.g. 1990', help, info, error, style }: YearFieldProps) {
   const valid = /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
   const [year, setYear] = useState(valid ? value.slice(0, 4) : '');
   // A year set from outside (such as an auto-filled loan end) shows up; a half-typed year emits ''
@@ -35,7 +36,7 @@ export function YearField({ label, value, onChange, month = '01', help, info, er
   return (
     <TextField
       label={label}
-      placeholder="e.g. 1990"
+      placeholder={placeholder}
       value={year}
       onChangeText={(text) => {
         const next = text.replace(/\D/g, '').slice(0, 4);

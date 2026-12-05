@@ -1,6 +1,6 @@
 import { TOUR_STEPS, type TourTargetId } from '@firebuddy/shared';
 import { useRouter } from 'expo-router';
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { View } from 'react-native';
 
 import { useUserProfile } from '@/lib/user-profile';
@@ -17,8 +17,8 @@ interface TourContextValue {
   /** Skip, Done and the Android back button all end the tour and remember it. */
   finish: () => void;
   /** The view a step points at, if its component is mounted. */
-  getTarget: (id: TourTargetId) => View | null;
-  register: (id: TourTargetId, node: View | null) => void;
+  getTarget: (id: TourTargetId) => ComponentRef<typeof View> | null;
+  register: (id: TourTargetId, node: ComponentRef<typeof View> | null) => void;
 }
 
 const TourContext = createContext<TourContextValue | null>(null);
@@ -32,9 +32,9 @@ export function TourProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { completeTour } = useUserProfile();
   const [stepIndex, setStepIndex] = useState<number | null>(null);
-  const targets = useRef(new Map<TourTargetId, View>());
+  const targets = useRef(new Map<TourTargetId, ComponentRef<typeof View>>());
 
-  const register = useCallback((id: TourTargetId, node: View | null) => {
+  const register = useCallback((id: TourTargetId, node: ComponentRef<typeof View> | null) => {
     if (node) targets.current.set(id, node);
     else targets.current.delete(id);
   }, []);
@@ -82,6 +82,6 @@ export function useTour() {
  */
 export function useTourTarget(id: TourTargetId) {
   const { register } = useTour();
-  const ref = useCallback((node: View | null) => register(id, node), [register, id]);
+  const ref = useCallback((node: ComponentRef<typeof View> | null) => register(id, node), [register, id]);
   return { ref, collapsable: false } as const;
 }

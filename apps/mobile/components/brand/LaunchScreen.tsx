@@ -35,6 +35,8 @@ const after = (ms: number, animation: number) => withDelay(ms, animation, never)
 interface LaunchScreenProps {
   /** True once fonts and stored data are loaded and the app underneath can be shown. */
   ready: boolean;
+  /** 'full' plays the whole intro (first run); 'quick' fades straight from the splash into the app. */
+  variant?: 'full' | 'quick';
   onDone: () => void;
 }
 
@@ -45,9 +47,12 @@ interface LaunchScreenProps {
  * fade in underneath, it holds a moment, and the layer fades and lifts away to reveal the app.
  * About 3.2 seconds. Colours follow the phone's light or dark setting because the native splash
  * does too. Everything is placed from the overlay's own measured size, never the window's, so the
- * text always sits below DouDou. With reduced motion it only fades.
+ * text always sits below DouDou. With reduced motion it only fades. Returning launches use the
+ * 'quick' variant: DouDou stays at the splash size and the layer fades out in about half a second,
+ * letting touches through, so the app is usable almost as soon as it has loaded.
  */
-export function LaunchScreen({ ready, onDone }: LaunchScreenProps) {
+export function LaunchScreen({ ready, variant = 'full', onDone }: LaunchScreenProps) {
+  const quick = variant === 'quick';
   const system = useColorScheme();
   const palette = launchPalettes[system === 'dark' ? 'dark' : 'light'];
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
@@ -76,6 +81,13 @@ export function LaunchScreen({ ready, onDone }: LaunchScreenProps) {
 
     // Our copy is on screen now, so the native splash can go without a visible change.
     SplashScreen.hideAsync().catch(() => undefined);
+    if (quick) {
+      travel.value = 0;
+      exit.value = after(120, withTiming(1, { duration: 380, easing: Easing.out(Easing.quad), reduceMotion: never }, finish));
+      return () => {
+        cancelled = true;
+      };
+    }
     AccessibilityInfo.isReduceMotionEnabled()
       .catch(() => false)
       .then((reduce) => {
@@ -105,7 +117,7 @@ export function LaunchScreen({ ready, onDone }: LaunchScreenProps) {
     return () => {
       cancelled = true;
     };
-  }, [ready, laidOut, onDone, glow, pop, lift, squashX, squashY, leaves, name, slogan, exit, travel]);
+  }, [ready, laidOut, quick, onDone, glow, pop, lift, squashX, squashY, leaves, name, slogan, exit, travel]);
 
   const layerStyle = useAnimatedStyle(() => ({
     opacity: 1 - exit.value,
@@ -126,9 +138,11 @@ export function LaunchScreen({ ready, onDone }: LaunchScreenProps) {
   };
 
   return (
-    // Takes touches until it unmounts, so nothing in the hidden app underneath can be tapped.
+    // The full intro takes touches until it unmounts, so nothing in the hidden app underneath (the
+    // welcome) can be tapped early. The quick fade lets them through: the app below is ready.
     <Animated.View
       onLayout={measure}
+      pointerEvents={quick ? 'none' : 'auto'}
       style={[StyleSheet.absoluteFill, styles.layer, { backgroundColor: palette.bg }, layerStyle]}
       accessible
       accessibilityLabel={`FireBuddy. ${BRAND_TAGLINE}`}
@@ -178,7 +192,7 @@ export function LaunchScreen({ ready, onDone }: LaunchScreenProps) {
         so text drawn in the fallback font and then switched to Bricolage gets cut short ("FireBud").
         It is invisible until then anyway.
       */}
-      {ready ? (
+      {ready && !quick ? (
         <View style={styles.copy}>
           <Animated.Text numberOfLines={1} style={[styles.name, { color: palette.ink }, nameStyle]}>FireBuddy</Animated.Text>
           <Animated.Text style={[styles.slogan, { color: palette.muted }, sloganStyle]}>{BRAND_TAGLINE}</Animated.Text>

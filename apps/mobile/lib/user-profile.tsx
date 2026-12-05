@@ -1,5 +1,6 @@
+import { useFireBuddy } from './fire-buddy-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { currencyForCountry, findCountry, isSingapore, LEGAL_VERSION, normaliseNickname } from '@firebuddy/shared';
+import { CURRENCIES, currencyForCountry, findCountry, isSingapore, LEGAL_VERSION, normaliseNickname } from '@firebuddy/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 /**
@@ -72,7 +73,7 @@ function parseStored(raw: string | null): StoredUserProfile {
       tipsOff: parsed.tipsOff === true,
       // Only known codes survive, so a corrupt value falls back to Singapore rather than a blank mode.
       country: findCountry(text(parsed.country)) ? text(parsed.country) : null,
-      currency: text(parsed.currency)?.toUpperCase() ?? null,
+      currency: CURRENCIES.includes(text(parsed.currency)?.toUpperCase() ?? '') ? text(parsed.currency)!.toUpperCase() : null,
       reminderOn: typeof parsed.reminderOn === 'boolean' ? parsed.reminderOn : null,
       legalAcceptedVersion: text(parsed.legalAcceptedVersion),
       legalAcceptedAt: text(parsed.legalAcceptedAt),
@@ -165,9 +166,10 @@ export interface Region {
 /** The user's country, currency and which mode of the app fits them. */
 export function useRegion(): Region {
   const { country, currency } = useUserProfile();
+  const { currencySettings } = useFireBuddy();
   return useMemo(() => ({
     country: (country ?? 'SG').toUpperCase(),
-    currency: currency ?? currencyForCountry(country),
+    currency: currencySettings?.accountCurrency ?? currency ?? currencyForCountry(country),
     isSingapore: isSingapore(country),
-  }), [country, currency]);
+  }), [country, currency, currencySettings]);
 }

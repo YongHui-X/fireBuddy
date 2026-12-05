@@ -23,18 +23,23 @@ import {
 } from '@firebuddy/shared';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { EllipsisVertical } from 'lucide-react-native';
 
 import { spacing } from '@/constants/tokens';
 import { useFireBuddy } from '@/lib/fire-buddy-store';
 import { usePrivacy } from '@/lib/privacy';
 import { useRegion } from '@/lib/user-profile';
 import { useResetWhen } from '@/hooks/use-reset-when';
+import { editSummaryLines, onOff } from '@/lib/edit-summary';
+import { FI_ASSETS_HELP } from '@/lib/wealth-display';
 
 import { AccountSheet } from '../accounts/AccountSheet';
 import { ActionSheet } from '../ui/ActionSheet';
 import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DateField } from '../ui/DateField';
+import { IconButton } from '../ui/IconButton';
 import { InfoButton } from '../ui/InfoButton';
 import { MonthYearField } from '../ui/MonthYearField';
 import { positionIcon } from './position-icons';
@@ -81,8 +86,8 @@ const ORIGINAL_HELP = 'What you first borrowed, so FireBuddy can show how much y
 const ORIGINAL_ERROR = 'The original loan can’t be less than what you still owe.';
 
 /** Type picker built from a select field and an action sheet, so it reads the same as the other pickers. */
-type CpfAccount = NonNullable<WealthPosition['cpfAccount']>;
-const CPF_ACCOUNT_OPTIONS: readonly { value: CpfAccount; label: string; name: string }[] = [
+export type CpfAccount = NonNullable<WealthPosition['cpfAccount']>;
+export const CPF_ACCOUNT_OPTIONS: readonly { value: CpfAccount; label: string; name: string }[] = [
   { value: 'oa', label: 'OA', name: 'CPF OA' },
   { value: 'sa', label: 'SA', name: 'CPF SA' },
   { value: 'ma', label: 'MA', name: 'CPF MA' },
@@ -90,7 +95,7 @@ const CPF_ACCOUNT_OPTIONS: readonly { value: CpfAccount; label: string; name: st
 const cpfName = (account: CpfAccount) => CPF_ACCOUNT_OPTIONS.find((option) => option.value === account)!.name;
 
 /** Which CPF account a CPF position holds, so the FIRE planner can read OA, SA and MA from Wealth. */
-function CpfAccountField({ value, onChange }: { value: CpfAccount; onChange: (next: CpfAccount) => void }) {
+export function CpfAccountField({ value, onChange }: { value: CpfAccount; onChange: (next: CpfAccount) => void }) {
   return (
     <View style={styles.group}>
       <View style={styles.labelLine}>
@@ -103,23 +108,29 @@ function CpfAccountField({ value, onChange }: { value: CpfAccount; onChange: (ne
 }
 
 /** CPF is a Singapore scheme, so the general mode never offers it (an existing CPF position keeps its type). */
-function assetTypesFor(singapore: boolean, current?: WealthPositionType): readonly WealthPositionType[] {
-  return singapore ? assetPositionTypes : assetPositionTypes.filter((type) => type !== 'cpf' || type === current);
+export type MobileAssetType = WealthPositionType | 'retirement_account';
+
+/** Add retirement balances without changing the web and backend position type contract. */
+export function assetTypesFor(singapore: boolean, current?: MobileAssetType): readonly MobileAssetType[] {
+  const types: MobileAssetType[] = singapore ? [...assetPositionTypes] : [...assetPositionTypes.filter((type) => type !== 'cpf')];
+  if (!singapore || current === 'retirement_account') types.splice(types.indexOf('other'), 0, 'retirement_account');
+  if (current === 'cpf' && !types.includes('cpf')) types.push('cpf');
+  return types;
 }
 
-function lockedHelp(singapore: boolean) {
+export function lockedHelp(singapore: boolean) {
   return singapore ? 'SRS and similar schemes you cannot draw on early.' : 'Pensions and retirement accounts you cannot draw on early.';
 }
 
 /** On the phone the cash type is an Account: money in a FireBuddy account (PRD 6.4.1, 5b). */
-const typeLabel = (type: WealthPositionType) => (type === 'cash' ? 'Account' : wealthTypeLabels[type]);
+export const typeLabel = (type: MobileAssetType) => (type === 'retirement_account' ? 'Retirement account' : type === 'cash' ? 'Account' : wealthTypeLabels[type]);
 
 /**
  * The Account name field: suggests matching accounts as the name is typed and says in one line
  * whether saving links to an existing account, creates a new one, or is blocked because a Wealth
  * balance already follows that account.
  */
-function AccountNameField({ value, onChange, followedAccountIds }: { value: string; onChange: (name: string) => void; followedAccountIds: readonly string[] }) {
+export function AccountNameField({ value, onChange, followedAccountIds }: { value: string; onChange: (name: string) => void; followedAccountIds: readonly string[] }) {
   const { accounts } = useFireBuddy();
   const resolution = resolveAccountName(accounts, value, followedAccountIds);
   const suggestions = suggestAccounts(accounts, value).filter((account) => account.name !== value.replace(/\s+/g, ' ').trim());
@@ -151,16 +162,16 @@ function AccountNameField({ value, onChange, followedAccountIds }: { value: stri
   );
 }
 
-function TypePicker({ label, kind, value, options, onChange }: { label: string; kind: WealthPositionKind; value: WealthPositionType; options: readonly WealthPositionType[]; onChange: (value: WealthPositionType) => void }) {
+export function TypePicker({ label, kind, value, options, onChange }: { label: string; kind: WealthPositionKind; value: MobileAssetType; options: readonly MobileAssetType[]; onChange: (value: MobileAssetType) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <SelectField label={label} value={typeLabel(value)} icon={positionIcon(value, kind)} onPress={() => setOpen(true)} accessibilityLabel={label} />
+      <SelectField label={label} value={typeLabel(value)} icon={positionIcon(value === 'retirement_account' ? 'other' : value, kind)} onPress={() => setOpen(true)} accessibilityLabel={label} />
       <ActionSheet
         open={open}
         onClose={() => setOpen(false)}
         title={label}
-        actions={options.map((option) => ({ key: option, label: typeLabel(option), icon: positionIcon(option, kind), selected: option === value, onSelect: () => { onChange(option); setOpen(false); } }))}
+        actions={options.map((option) => ({ key: option, label: typeLabel(option), icon: positionIcon(option === 'retirement_account' ? 'other' : option, kind), selected: option === value, onSelect: () => { onChange(option); setOpen(false); } }))}
       />
     </>
   );
@@ -170,38 +181,39 @@ function TypePicker({ label, kind, value, options, onChange }: { label: string; 
  * "Updates from": the optional account a cash balance follows (PRD 6.4.1). Lists accounts not
  * already followed by another balance. Hidden when there are no accounts.
  */
-function LinkedAccountField({ value, onChange, positionId }: { value: string; onChange: (accountId: string) => void; positionId?: string }) {
+function LinkedAccountField({ value, onChange, positionId, cardOnly = false }: { value: string; onChange: (accountId: string) => void; positionId?: string; cardOnly?: boolean }) {
   const { accounts, positions, addAccount } = useFireBuddy();
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const taken = new Set(positions.filter((item) => !item.isArchived && item.id !== positionId && item.linkedAccountId).map((item) => item.linkedAccountId));
-  const choices = accounts.filter((account) => !taken.has(account.id));
+  const choices = accounts.filter((account) => (cardOnly || !taken.has(account.id)) && (cardOnly ? account.type === 'credit_card' : account.type !== 'credit_card'));
   const pick = (accountId: string) => { onChange(accountId); setOpen(false); };
   return (
     <>
       <SelectField
-        label="Updates from"
+        label={cardOnly ? 'Credit card account' : 'Updates from'}
         value={accounts.find((account) => account.id === value)?.name ?? SEPARATE_MONEY}
-        help="Income and spending in this account move the value."
+        help={cardOnly ? 'Link an existing card. This debt becomes its Wealth row; the earlier row and history are kept.' : 'Income and spending in this account move the value.'}
         onPress={() => setOpen(true)}
       />
       <ActionSheet
         open={open}
         onClose={() => setOpen(false)}
-        title="Updates from"
+        title={cardOnly ? 'Credit card account' : 'Updates from'}
         actions={[
           ...choices.map((account) => ({ key: account.id, label: account.name, selected: account.id === value, onSelect: () => pick(account.id) })),
           // Accounts can be added from here too, so Wealth never sends people to another screen first.
-          { key: 'new', label: 'New account…', onSelect: () => { setOpen(false); setCreating(true); } },
-          { key: 'none', label: SEPARATE_MONEY, detail: 'Savings you do not log transactions for', selected: !value, onSelect: () => pick('') },
+          ...(!cardOnly ? [{ key: 'new', label: 'New account…', onSelect: () => { setOpen(false); setCreating(true); } }] : []),
+          ...(!cardOnly ? [{ key: 'none', label: SEPARATE_MONEY, detail: 'Savings you do not log transactions for', selected: !value, onSelect: () => pick('') }] : []),
         ]}
       />
       <AccountSheet
         open={creating}
         mode="add"
+        allowedTypes={['bank', 'cash', 'debit_card', 'ewallet']}
         onClose={() => setCreating(false)}
-        onSave={(input) => {
-          onChange(addAccount(input).id);
+        onSave={(input, openingDebt) => {
+          onChange(addAccount(input, openingDebt).id);
           setCreating(false);
         }}
       />
@@ -220,7 +232,11 @@ export interface WealthAddSheetProps {
   onAddContribution: (input: CreateWealthContributionInput) => void;
 }
 
-/** Add an asset, a debt, or record a contribution: the three web tabs as one segmented sheet. */
+/**
+ * Add an asset, a debt, or record a contribution. Debts have their own section and Add button, so
+ * the sheet opened for a debt shows only the debt form, and the asset sheet switches between Asset
+ * and Contribution only (owner, 31 Oct 2026).
+ */
 export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosition, onAddContribution }: WealthAddSheetProps) {
   const today = getDeviceDateKey();
   const { accounts, positions, addAccount, addSnapshot } = useFireBuddy();
@@ -230,7 +246,8 @@ export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosit
   // CPF is added as its three accounts at once, each with its own value.
   const [cpfValues, setCpfValues] = useState<Record<CpfAccount, string>>({ oa: '', sa: '', ma: '' });
   const [name, setName] = useState('');
-  const [assetType, setAssetType] = useState<WealthPositionType>('cash');
+  const [assetType, setAssetType] = useState<MobileAssetType>('cash');
+  const [accessAge, setAccessAge] = useState('');
   const [debtType, setDebtType] = useState<WealthPositionType>('loan');
   const [amount, setAmount] = useState('');
   const [includeInFi, setIncludeInFi] = useState(true);
@@ -250,7 +267,7 @@ export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosit
   useResetWhen(open, () => {
     setTab(initialTab);
     setName(''); setAssetType('cash'); setCpfValues({ oa: '', sa: '', ma: '' }); setDebtType('loan'); setAmount('');
-    setIncludeInFi(true); setLocked(false); setEmergency(false);
+    setIncludeInFi(true); setLocked(false); setEmergency(false); setAccessAge('');
     setRate(''); setPayment(''); setNextPayment(''); setOriginal(''); setTarget('');
     setAssetId(fiAssets[0]?.id ?? ''); setDate(today); setNote(''); setError(null);
   });
@@ -269,6 +286,7 @@ export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosit
     if (tab === 'asset' && assetType === 'cpf') return submitCpf();
     if (!name.trim()) return setError(`Give the ${tab} a name.`);
     if (!positiveMoney(amount)) return setError(tab === 'asset' ? 'Enter its current value.' : 'Enter the amount owed today.');
+    if (tab === 'asset' && assetType === 'retirement_account' && (!/^\d+$/.test(accessAge) || Number(accessAge) < 18 || Number(accessAge) > 100)) return setError('Enter the age you can first use this retirement account, from 18 to 100.');
     if (tab === 'debt' && original.trim() !== '' && (!positiveMoney(original) || Number(original) < Number(amount))) return setError(ORIGINAL_ERROR);
     if (tab === 'debt' && goalError(target, today)) return setError('Pay it off by: pick a month after this one.');
     const snapshot = { valueDate: today, amount: Number(amount).toFixed(2) };
@@ -288,14 +306,14 @@ export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosit
         }
       }
       onAddPosition({
-        name: positionName, positionKind: 'asset', positionType: assetType, ...classifyWealthPosition(assetType, locked),
-        includeInFi, isEmergencyFund: assetType === 'cash' && !locked ? emergency : false, currency: 'SGD',
-        linkedAccountId: accountId,
+        name: positionName, positionKind: 'asset', positionType: assetType === 'retirement_account' ? 'other' : assetType, ...classifyWealthPosition(assetType === 'retirement_account' ? 'other' : assetType, locked || assetType === 'retirement_account'),
+        includeInFi, isEmergencyFund: assetType === 'cash' && !locked ? emergency : false, currency,
+        linkedAccountId: accountId, retirementAccount: assetType === 'retirement_account' ? { accessAge: Number(accessAge) } : null,
       }, snapshot);
     } else {
       onAddPosition({
         name: name.trim(), positionKind: 'liability', positionType: debtType, ...classifyWealthPosition(debtType, false),
-        includeInFi: false, isEmergencyFund: false, currency: 'SGD',
+        includeInFi: false, isEmergencyFund: false, currency,
         interestRate: fractionFromPercent(rate), monthlyPayment: moneyOrNull(payment), nextPaymentDate: nextPayment || null,
         // Left empty, the balance today doubles as the original loan, so progress starts at 0% repaid.
         originalPrincipal: Number(original.trim() === '' ? amount : original).toFixed(2),
@@ -317,7 +335,7 @@ export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosit
       const snapshot = { valueDate: today, amount: Number(cpfValues[option.value]).toFixed(2) };
       const existing = positions.find((item) => !item.isArchived && item.positionType === 'cpf' && item.cpfAccount === option.value);
       if (existing) addSnapshot(existing.id, snapshot);
-      else onAddPosition({ name: option.name, positionKind: 'asset', positionType: 'cpf', ...classifyWealthPosition('cpf', false), includeInFi, isEmergencyFund: false, currency: 'SGD', linkedAccountId: null, cpfAccount: option.value }, snapshot);
+      else onAddPosition({ name: option.name, positionKind: 'asset', positionType: 'cpf', ...classifyWealthPosition('cpf', false), includeInFi, isEmergencyFund: false, currency, linkedAccountId: null, cpfAccount: option.value }, snapshot);
     }
     onClose();
   }
@@ -328,21 +346,23 @@ export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosit
     <BottomSheet
       open={open}
       onClose={onClose}
-      title="Add to your wealth"
+      title={initialTab === 'debt' ? 'Add a debt' : 'Add to your wealth'}
       footer={<Button label={tab === 'asset' ? 'Add asset' : tab === 'debt' ? 'Add debt' : 'Save contribution'} block onPress={submit} disabled={tab === 'contribution' && fiAssets.length === 0} />}
     >
       <View style={styles.form}>
-        <SegmentedControl<AddTab>
-          options={[{ value: 'asset', label: 'Asset' }, { value: 'debt', label: 'Debt' }, { value: 'contribution', label: 'Contribution' }]}
-          value={tab}
-          onChange={(next) => { setTab(next); setError(null); }}
-          accessibilityLabel="What to add"
-        />
+        {initialTab !== 'debt' ? (
+          <SegmentedControl<AddTab>
+            options={[{ value: 'asset', label: 'Asset' }, { value: 'contribution', label: 'Contribution' }]}
+            value={tab}
+            onChange={(next) => { setTab(next); setError(null); }}
+            accessibilityLabel="What to add"
+          />
+        ) : null}
         {error ? <AppText variant="bodySmall" tone="danger">{error}</AppText> : null}
 
         {tab === 'asset' ? (
           <>
-            <TypePicker label="Type" kind="asset" value={assetType} options={assetTypesFor(isSingapore)} onChange={(next) => { setAssetType(next); setEmergency(false); }} />
+            <TypePicker label="Type" kind="asset" value={assetType} options={assetTypesFor(isSingapore)} onChange={(next) => { setAssetType(next); setIncludeInFi(next !== 'property'); setEmergency(false); }} />
             {assetType === 'cpf' ? (
               <>
                 {CPF_ACCOUNT_OPTIONS.map((option) => (
@@ -364,10 +384,11 @@ export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosit
                   ? <AccountNameField value={name} onChange={setName} followedAccountIds={followedAccountIds} />
                   : <TextField label="Name" value={name} onChangeText={setName} placeholder="e.g. Brokerage" maxLength={80} autoFocus />}
                 <TextField label={assetType === 'cash' ? `Current balance (${currency})` : `Current value (${currency})`} value={amount} onChangeText={(text) => setAmount(sanitizeAmountInput(text))} keyboardType="decimal-pad" placeholder="0.00" />
+                {assetType === 'retirement_account' ? <TextField label="Available from age" info="Enter the earliest age your account rules allow. The FIRE plan grows this balance using your return assumptions, but cannot spend it before that age." value={accessAge} onChangeText={(text) => setAccessAge(text.replace(/\D/g, '').slice(0, 3))} keyboardType="number-pad" /> : null}
               </>
             )}
-            <ToggleRow label="Counts toward FI" help="Investable money you could spend in retirement." value={includeInFi} onChange={setIncludeInFi} />
-            {assetType !== 'cpf' ? <ToggleRow label="Locked until retirement" help={lockedHelp(isSingapore)} value={locked} onChange={(next) => { setLocked(next); if (next) setEmergency(false); }} /> : null}
+            <ToggleRow label="Include in FI" help={FI_ASSETS_HELP} value={includeInFi} onChange={setIncludeInFi} />
+            {assetType !== 'cpf' && assetType !== 'retirement_account' ? <ToggleRow label="Locked until retirement" help={lockedHelp(isSingapore)} value={locked} onChange={(next) => { setLocked(next); if (next) setEmergency(false); }} /> : null}
             {assetType === 'cash' && !locked ? <ToggleRow label="Emergency fund" help="Counted in your emergency runway on Home." value={emergency} onChange={setEmergency} /> : null}
           </>
         ) : null}
@@ -375,7 +396,7 @@ export function WealthAddSheet({ open, initialTab, fiAssets, onClose, onAddPosit
         {tab === 'debt' ? (
           <>
             <TextField label="Name" value={name} onChangeText={setName} placeholder={isSingapore ? 'e.g. HDB loan' : 'e.g. Home loan'} maxLength={80} autoFocus />
-            <TypePicker label="Type" kind="liability" value={debtType} options={liabilityPositionTypes} onChange={setDebtType} />
+            <TypePicker label="Type" kind="liability" value={debtType} options={liabilityPositionTypes} onChange={(value) => setDebtType(value as WealthPositionType)} />
             <TextField label={`Amount owed today (${currency})`} value={amount} onChangeText={(text) => setAmount(sanitizeAmountInput(text))} keyboardType="decimal-pad" placeholder="0.00" />
             <TextField label={`Original loan amount (${currency})`} optional value={original} onChangeText={(text) => setOriginal(sanitizeAmountInput(text))} keyboardType="decimal-pad" placeholder="0.00" help={ORIGINAL_HELP} />
             <RepaidHint original={original} owed={amount} />
@@ -418,20 +439,22 @@ export interface PositionEditSheetProps {
   latestDate: string | null;
   onClose: () => void;
   onSave: (id: string, changes: UpdateWealthPositionInput, snapshot: CreateWealthSnapshotInput | null) => void;
-  /** Omitted for an account's automatic balance, which cannot be archived. */
-  onArchive?: (id: string) => void;
+  /** Opens the item's ⋯ menu (transfer, move, archive, delete) in place of extra footer buttons. */
+  onMore?: () => void;
 }
 
 /** Edit a position's details and, when the value or its date is touched, record a new dated value. */
-export function PositionEditSheet({ position, latestAmount, latestDate, onClose, onSave, onArchive }: PositionEditSheetProps) {
+export function PositionEditSheet({ position, latestAmount, onClose, onSave, onMore }: PositionEditSheetProps) {
   const { accounts, updateAccount } = useFireBuddy();
-  const { currency } = usePrivacy();
+  const { currency, money } = usePrivacy();
   const { isSingapore } = useRegion();
   const today = getDeviceDateKey();
   const open = position !== null;
   const isLiability = position?.positionKind === 'liability';
+  const allowsOverdraft = position?.positionType === 'cash' && accounts.some((account) => account.id === position.linkedAccountId && account.type === 'bank');
   const [name, setName] = useState('');
-  const [positionType, setPositionType] = useState<WealthPositionType>('cash');
+  const [positionType, setPositionType] = useState<MobileAssetType>('cash');
+  const [accessAge, setAccessAge] = useState('');
   const [amount, setAmount] = useState('');
   const [valueDate, setValueDate] = useState(today);
   const [valueTouched, setValueTouched] = useState(false);
@@ -446,12 +469,15 @@ export function PositionEditSheet({ position, latestAmount, latestDate, onClose,
   const [linkedAccountId, setLinkedAccountId] = useState('');
   const [cpfAccount, setCpfAccount] = useState<CpfAccount>('oa');
   const [error, setError] = useState<string | null>(null);
+  // A valid edit waits here while the "Save changes?" pop up lists what changes (owner, 29 Nov 2026).
+  const [pending, setPending] = useState<{ lines: string[]; apply: () => void } | null>(null);
 
   // Reseed the form each time a position is opened for editing.
   useResetWhen(position?.id ?? null, () => {
     if (!position) return;
     setName(accounts.find((account) => account.id === position.linkedAccountId)?.name ?? position.name);
-    setPositionType(position.positionType);
+    setPositionType(position.retirementAccount ? 'retirement_account' : position.positionType);
+    setAccessAge(position.retirementAccount ? String(position.retirementAccount.accessAge) : '');
     setAmount(moneyText(latestAmount));
     setValueDate(today);
     setValueTouched(false);
@@ -466,32 +492,60 @@ export function PositionEditSheet({ position, latestAmount, latestDate, onClose,
     setLinkedAccountId(position.linkedAccountId ?? '');
     setCpfAccount(position.cpfAccount ?? 'oa');
     setError(null);
+    setPending(null);
   });
 
   function submit() {
     if (!position) return;
     setError(null);
+    if (latestAmount === null && !amount.trim()) return setError('Add current balance. Enter 0 to confirm a zero balance.');
+    if (amount.trim() && (!(allowsOverdraft ? /^-?\d+(?:\.\d{1,2})?$/ : /^\d+(?:\.\d{1,2})?$/).test(amount) || !Number.isFinite(Number(amount)))) return setError('Enter a valid balance with up to two decimal places.');
     const isCpf = !isLiability && positionType === 'cpf';
     if (!isCpf && !name.trim()) return setError('Give the position a name.');
+    if (positionType === 'retirement_account' && (!/^\d+$/.test(accessAge) || Number(accessAge) < 18 || Number(accessAge) > 100)) return setError('Enter the age you can first use this retirement account, from 18 to 100.');
     // A row that follows an account carries that account's name: renaming it renames the account.
     const followedAccount = position.linkedAccountId ? accounts.find((account) => account.id === position.linkedAccountId) : undefined;
-    if (followedAccount && name.trim() !== followedAccount.name) {
+    const renameAccount = Boolean(followedAccount && name.trim() !== followedAccount.name);
+    if (followedAccount && renameAccount) {
       const clash = findAccountNamed(accounts, name, followedAccount.id);
       if (clash) return setError(`An account called ${clash.name} already exists.`);
-      updateAccount(followedAccount.id, { name: name.replace(/\s+/g, ' ').trim() });
     }
     if (isLiability && originalLoan.trim() !== '' && (!positiveMoney(originalLoan) || (amount.trim() !== '' && Number(originalLoan) < Number(amount)))) return setError(ORIGINAL_ERROR);
     if (isLiability && goalError(goalMonth, today)) return setError('Pay it off by: pick a month after this one.');
     const full: UpdateWealthPositionInput = isLiability
-      ? { name: name.trim(), positionType, ...classifyWealthPosition(positionType, false), interestRate: fractionFromPercent(rate), monthlyPayment: moneyOrNull(payment), nextPaymentDate: nextPayment || null, originalPrincipal: moneyOrNull(originalLoan), payoffTargetMonth: goalMonth || null }
-      : { name: isCpf ? cpfName(cpfAccount) : name.trim(), positionType, ...classifyWealthPosition(positionType, locked), includeInFi, isEmergencyFund: positionType === 'cash' && !locked ? emergency : false, linkedAccountId: positionType === 'cash' && linkedAccountId ? linkedAccountId : null, cpfAccount: positionType === 'cpf' ? cpfAccount : null };
+      ? { name: name.trim(), positionType: positionType as WealthPositionType, ...classifyWealthPosition(positionType as WealthPositionType, false), interestRate: fractionFromPercent(rate), monthlyPayment: moneyOrNull(payment), nextPaymentDate: nextPayment || null, originalPrincipal: moneyOrNull(originalLoan), payoffTargetMonth: goalMonth || null, linkedAccountId: positionType === 'credit_card' && linkedAccountId ? linkedAccountId : null }
+      : { name: isCpf ? cpfName(cpfAccount) : name.trim(), positionType: positionType === 'retirement_account' ? 'other' : positionType, ...classifyWealthPosition(positionType === 'retirement_account' ? 'other' : positionType, locked || positionType === 'retirement_account'), includeInFi, isEmergencyFund: positionType === 'cash' && !locked ? emergency : false, linkedAccountId: positionType === 'cash' && linkedAccountId ? linkedAccountId : null, cpfAccount: positionType === 'cpf' ? cpfAccount : null, retirementAccount: positionType === 'retirement_account' ? { accessAge: Number(accessAge) } : null };
     const changes = Object.fromEntries(Object.entries(full).filter(([key, value]) => (position[key as keyof WealthPosition] ?? null) !== value)) as UpdateWealthPositionInput;
     const nextAmount = amount.trim() === '' ? null : Number(amount).toFixed(2);
-    const valueChanged = valueTouched && nextAmount !== null && (latestAmount !== nextAmount || latestDate !== valueDate);
+    const valueChanged = valueTouched && nextAmount !== null;
     // Linking counts only later transactions, so the value shown becomes today's starting balance.
     const linking = Boolean(changes.linkedAccountId) && nextAmount !== null;
-    onSave(position.id, changes, valueChanged ? { valueDate, amount: nextAmount! } : linking ? { valueDate: today, amount: nextAmount! } : null);
-    onClose();
+    const apply = () => {
+      if (followedAccount && renameAccount) updateAccount(followedAccount.id, { name: name.replace(/\s+/g, ' ').trim() });
+      onSave(position.id, changes, valueChanged ? { valueDate, amount: nextAmount! } : linking ? { valueDate: today, amount: nextAmount! } : null);
+      onClose();
+    };
+    const before = position.retirementAccount ? 'retirement_account' : position.positionType;
+    const lines = editSummaryLines([
+      { label: 'Name', from: followedAccount?.name ?? position.name, to: isCpf ? cpfName(cpfAccount) : name },
+      { label: 'Type', from: typeLabel(before), to: typeLabel(positionType) },
+      { label: isLiability ? 'Amount owed' : 'Value', from: latestAmount === null ? '' : money(latestAmount), to: valueChanged ? money(nextAmount!) : latestAmount === null ? '' : money(latestAmount) },
+      ...(isLiability ? [
+        { label: 'Original loan', from: moneyText(position.originalPrincipal), to: originalLoan },
+        { label: 'Interest rate', from: percentText(position.interestRate), to: rate },
+        { label: 'Monthly payment', from: moneyText(position.monthlyPayment), to: payment },
+        { label: 'Next payment', from: position.nextPaymentDate ?? '', to: nextPayment },
+        { label: 'Pay it off by', from: position.payoffTargetMonth ?? '', to: goalMonth },
+      ] : [
+        { label: 'Include in FI', from: onOff(position.includeInFi), to: onOff(includeInFi) },
+        { label: 'Locked until retirement', from: onOff(position.positionType !== 'cpf' && isLockedPosition(position)), to: onOff(locked && positionType !== 'cpf') },
+        { label: 'Emergency fund', from: onOff(position.isEmergencyFund), to: onOff(positionType === 'cash' && !locked ? emergency : false) },
+      ]),
+      { label: 'Linked account', from: accounts.find((account) => account.id === position.linkedAccountId)?.name ?? '', to: accounts.find((account) => account.id === (full.linkedAccountId ?? ''))?.name ?? '' },
+    ]);
+    // Nothing changed: close without asking.
+    if (!lines.length && !Object.keys(changes).length && !valueChanged) return onClose();
+    setPending({ lines: lines.length ? lines : ['Settings updated'], apply });
   }
 
   return (
@@ -499,25 +553,25 @@ export function PositionEditSheet({ position, latestAmount, latestDate, onClose,
       open={open}
       onClose={onClose}
       title={position ? `Edit ${position.name}` : 'Edit position'}
+      headerAction={onMore ? <IconButton icon={EllipsisVertical} accessibilityLabel="More actions" tone="quiet" onPress={onMore} style={styles.more} /> : undefined}
       footer={(
-        <View style={styles.footer}>
-          {onArchive ? <Button label="Archive" variant="secondary" onPress={() => position && onArchive(position.id)} /> : null}
-          <Button label="Save changes" block style={styles.grow} onPress={submit} />
-        </View>
+        <Button label="Save changes" block onPress={submit} />
       )}
     >
       <View style={styles.form}>
         {error ? <AppText variant="bodySmall" tone="danger">{error}</AppText> : null}
         {!isLiability && positionType === 'cpf' ? null : <TextField label={position?.linkedAccountId ? 'Account name' : 'Name'} value={name} onChangeText={setName} maxLength={80} help={position?.linkedAccountId ? 'Renames the account everywhere, including transactions.' : undefined} />}
-        <TypePicker label="Type" kind={isLiability ? 'liability' : 'asset'} value={positionType} options={isLiability ? liabilityPositionTypes : assetTypesFor(isSingapore, position?.positionType)} onChange={setPositionType} />
+        <TypePicker label="Type" kind={isLiability ? 'liability' : 'asset'} value={positionType} options={isLiability ? liabilityPositionTypes : assetTypesFor(isSingapore, position?.retirementAccount ? 'retirement_account' : position?.positionType)} onChange={setPositionType} />
+        {!isLiability && positionType === 'retirement_account' ? <TextField label="Available from age" info="Enter the earliest age your account rules allow. The FIRE plan grows this balance using your return assumptions, but cannot spend it before that age." value={accessAge} onChangeText={(text) => setAccessAge(text.replace(/\D/g, '').slice(0, 3))} keyboardType="number-pad" /> : null}
         {!isLiability && positionType === 'cpf' ? <CpfAccountField value={cpfAccount} onChange={setCpfAccount} /> : null}
         <View style={styles.group}>
           <AppText variant="label">{isLiability ? 'Balance owed' : 'Current value'}</AppText>
-          <AppText variant="caption" tone="ink2">A new value is saved as today’s and FIRE Planner uses it straight away.</AppText>
-          <TextField label={isLiability ? `Amount owed (${currency})` : `Value (${currency})`} value={amount} onChangeText={(text) => { setAmount(sanitizeAmountInput(text)); setValueTouched(true); }} keyboardType="decimal-pad" placeholder="0.00" />
+          <AppText variant="caption" tone="ink2">Enter today’s balance, including activity already recorded. Later transactions update it automatically for linked accounts.</AppText>
+          <TextField label={isLiability ? `Amount owed (${currency})` : `Current balance (${currency})`} value={amount} onChangeText={(text) => { setAmount(`${allowsOverdraft && text.startsWith('-') ? '-' : ''}${sanitizeAmountInput(text.replace(/-/g, ''))}`); setValueTouched(true); }} keyboardType={allowsOverdraft ? 'default' : 'decimal-pad'} placeholder="0.00" help={allowsOverdraft ? 'Use a minus sign for an overdraft. Enter 0 to confirm a zero balance.' : 'Enter 0 to confirm a zero balance.'} />
         </View>
         {isLiability ? (
           <View style={styles.group}>
+            {positionType === 'credit_card' ? <LinkedAccountField cardOnly value={linkedAccountId} onChange={setLinkedAccountId} positionId={position?.id} /> : null}
             <AppText variant="label">Debt terms</AppText>
             <TextField label={`Original loan amount (${currency})`} optional value={originalLoan} onChangeText={(text) => setOriginalLoan(sanitizeAmountInput(text))} keyboardType="decimal-pad" help={ORIGINAL_HELP} />
             <RepaidHint original={originalLoan} owed={amount} />
@@ -530,14 +584,23 @@ export function PositionEditSheet({ position, latestAmount, latestDate, onClose,
           </View>
         ) : (
           <View style={styles.group}>
-            <ToggleRow label="Counts toward FI" help="Investable money you could spend in retirement." value={includeInFi} onChange={setIncludeInFi} />
-            {positionType !== 'cpf' ? <ToggleRow label="Locked until retirement" help={lockedHelp(isSingapore)} value={locked} onChange={(next) => { setLocked(next); if (next) setEmergency(false); }} /> : null}
+            <ToggleRow label="Include in FI" help={FI_ASSETS_HELP} value={includeInFi} onChange={setIncludeInFi} />
+            {positionType !== 'cpf' && positionType !== 'retirement_account' ? <ToggleRow label="Locked until retirement" help={lockedHelp(isSingapore)} value={locked} onChange={(next) => { setLocked(next); if (next) setEmergency(false); }} /> : null}
             {positionType === 'cash' && !locked ? <ToggleRow label="Emergency fund" help="Counted in your emergency runway on Home." value={emergency} onChange={setEmergency} /> : null}
             {/* Older cash rows with no account can still be linked; an Account row is tied by name. */}
             {positionType === 'cash' && !position?.linkedAccountId ? <LinkedAccountField value={linkedAccountId} onChange={setLinkedAccountId} positionId={position?.id} /> : null}
           </View>
         )}
       </View>
+      <ConfirmDialog
+        open={Boolean(pending)}
+        title="Save changes?"
+        message={pending?.lines.join('\n') ?? ''}
+        confirmLabel="Save"
+        tone="primary"
+        onCancel={() => setPending(null)}
+        onConfirm={() => { const save = pending?.apply; setPending(null); save?.(); }}
+      />
     </BottomSheet>
   );
 }
@@ -559,11 +622,7 @@ const styles = StyleSheet.create({
   group: {
     gap: spacing.md,
   },
-  footer: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  grow: {
-    flex: 1,
+  more: {
+    marginTop: -4,
   },
 });

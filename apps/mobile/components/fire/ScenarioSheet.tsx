@@ -1,3 +1,4 @@
+import type { ComponentRef } from 'react';
 import { monthIndex, sanitizeAmountInput, validateRetirementPlan, type FireCalculationResult, type RetirementPlan } from '@firebuddy/shared';
 import { ArrowRight, Check } from 'lucide-react-native';
 import { useRef, useState } from 'react';
@@ -81,14 +82,14 @@ function duration(months: number) {
  */
 export function ScenarioSheet({ open, baseline, onClose }: ScenarioSheetProps) {
   const { theme } = useTheme();
-  const { money, currency } = usePrivacy();
+  const { money, currency, reportMoney, reportNotice } = usePrivacy();
   const { retirementPlan, setRetirementPlan, notify } = useFireBuddy();
   const plan = baseline.plan!;
   const [draft, setDraft] = useState<Draft>(() => draftFrom(plan));
   const [overrides, setOverrides] = useState<PlanOverrides | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scenario = useFireProjection(overrides ?? undefined);
-  const scroller = useRef<ScrollView>(null);
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const oneReturn = plan.beforeReturn === plan.afterReturn;
 
   useResetWhen(open, () => {
@@ -132,9 +133,9 @@ export function ScenarioSheet({ open, baseline, onClose }: ScenarioSheetProps) {
       metrics.push({
         key,
         label,
-        before: before === null ? 'Not available' : money(before, 0),
-        after: after === null ? 'Not available' : money(after, 0),
-        delta: diff === null || diff === 0 ? null : { text: `${diff > 0 ? '+' : '−'}${money(Math.abs(diff), 0)}`, better: higherIsBetter ? diff > 0 : diff < 0 },
+        before: before === null ? 'Not available' : reportMoney(before, 0),
+        after: after === null ? 'Not available' : reportMoney(after, 0),
+        delta: diff === null || diff === 0 ? null : { text: `${diff > 0 ? '+' : '−'}${reportMoney(Math.abs(diff), 0)}`, better: higherIsBetter ? diff > 0 : diff < 0 },
       });
     };
     const earliest = (fire: FireCalculationResult) => (fire.earliestRetirementMonth ? `Age ${ageAt(fire.plan!, fire.earliestRetirementMonth)}, ${fireMonthLabel(fire.earliestRetirementMonth)}` : 'Not on this plan');
@@ -241,6 +242,7 @@ export function ScenarioSheet({ open, baseline, onClose }: ScenarioSheetProps) {
             </View>
           )
         ) : null}
+        {reportNotice ? <AppText variant="caption" tone="ink2">{reportNotice}</AppText> : null}
         {field('retirementMonth', 'Year you stop working', `${plan.retirementMonth.slice(0, 4)} (age ${ageAt(plan, plan.retirementMonth)})`, 'number-pad')}
         {field('monthlyContribution', `Monthly investment (${currency})`, money(plan.monthlyContribution, 0))}
         {field('monthlySpending', `Monthly spending today (${currency})`, money(plan.monthlySpending, 0))}

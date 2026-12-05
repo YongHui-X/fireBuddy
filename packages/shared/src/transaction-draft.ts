@@ -1,9 +1,13 @@
+import { roundCurrency } from './currency';
 import { getDeviceDateKey } from './format';
 import type { Account, Category, CreateTransactionInput, Transaction, TransactionType } from './types';
 
 export interface TransactionDraft {
   transactionType: TransactionType;
   amount: string;
+  originalAmount?: string | null;
+  originalCurrency?: string | null;
+  accountCurrency?: string;
   description: string;
   date: string;
   accountId: string;
@@ -31,7 +35,9 @@ export function createTransactionDraft({ accounts, categories, transactionType =
   if (from) {
     return {
       transactionType: from.transactionType,
-      amount: Math.abs(Number(from.amount)).toFixed(2),
+      amount: from.amount,
+      originalAmount: from.originalAmount,
+      originalCurrency: from.originalCurrency,
       description: from.description,
       date: from.date,
       accountId: from.accountId,
@@ -53,11 +59,11 @@ export function createTransactionDraft({ accounts, categories, transactionType =
 }
 
 /** Keep only digits and a single decimal point, with at most two decimals. */
-export function sanitizeAmountInput(text: string) {
+export function sanitizeAmountInput(text: string, precision = 2) {
   const cleaned = text.replace(/[^\d.]/g, '');
   const [whole, ...rest] = cleaned.split('.');
   if (rest.length === 0) return whole;
-  return `${whole}.${rest.join('').slice(0, 2)}`;
+  return precision === 0 ? whole : `${whole}.${rest.join('').slice(0, precision)}`;
 }
 
 /**
@@ -76,8 +82,15 @@ export function validateTransactionDraft(draft: TransactionDraft): TransactionDr
 
   if (!draft.amount.trim()) {
     errors.amount = 'Enter an amount.';
-  } else if (Number.isNaN(amount) || amount <= 0) {
+  } else if (!Number.isFinite(amount) || amount <= 0) {
     errors.amount = 'Enter a valid amount above 0.';
+  }
+
+  if (draft.accountCurrency) {
+    try {
+      roundCurrency(draft.amount, draft.accountCurrency);
+      if (draft.originalCurrency) roundCurrency(draft.originalAmount ?? '', draft.originalCurrency);
+    } catch (error) { errors.amount = error instanceof Error ? error.message : 'Invalid amount.'; }
   }
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) {
@@ -101,7 +114,8 @@ export function draftToCreateInput(draft: TransactionDraft, fallbackDescription?
     categoryId: draft.categoryId || null,
     accountId: draft.accountId,
     description: description || fallbackDescription || (draft.transactionType === 'income' ? 'Unnamed income' : 'Unnamed expense'),
-    amount: Number(draft.amount).toFixed(2),
+    amount: draft.accountCurrency ? roundCurrency(draft.amount, draft.accountCurrency) : Number(draft.amount).toFixed(2),
+    ...(draft.accountCurrency ? { originalAmount: draft.originalCurrency ? roundCurrency(draft.originalAmount ?? '', draft.originalCurrency) : null, originalCurrency: draft.originalCurrency || null } : {}),
     date: draft.date,
     transactionType: draft.transactionType,
     tagIds: [...draft.tagIds],

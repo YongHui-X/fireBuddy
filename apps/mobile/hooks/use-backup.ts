@@ -1,4 +1,4 @@
-import { BACKUP_FORMAT, BackupError, decryptBackup, encryptBackup, parseBackupFile, validatePassphrase, type BackupPayload } from '@firebuddy/shared';
+import { BACKUP_FORMAT, BackupError, decryptBackup, encryptBackup, findBackupRecordProblem, parseBackupFile, validatePassphrase, type BackupPayload } from '@firebuddy/shared';
 import * as Crypto from 'expo-crypto';
 import { useCallback, useState } from 'react';
 
@@ -54,6 +54,9 @@ export function useBackup() {
     try {
       const payload = await decryptBackup(parseBackupFile(fileText), passphrase);
       if (!isStoredRecords(payload.records)) return 'This backup holds no FireBuddy records.';
+      // Checked before anything is saved, so a damaged file cannot replace good records.
+      const problem = findBackupRecordProblem(payload.records);
+      if (problem) return problem;
       await replaceRecords(payload.records);
       notify('Backup restored.');
       return null;

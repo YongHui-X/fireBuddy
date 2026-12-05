@@ -1,5 +1,5 @@
 import { X } from 'lucide-react-native';
-import { useEffect, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
   Animated,
   Easing,
@@ -42,7 +42,13 @@ export interface BottomSheetProps {
   /** Disables backdrop and back-button dismissal while a save is in flight. */
   dismissable?: boolean;
   /** The scrolling body, so a sheet can bring a result into view. */
-  scrollRef?: Ref<ScrollView>;
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+  /** Hide the keyboard when the body is scrolled; tapping a field brings it back. */
+  dismissKeyboardOnScroll?: boolean;
+  /** A small button beside Close, such as a ⋯ menu, so a sheet need not stack extra footer buttons. */
+  headerAction?: ReactNode;
+  /** Called once the sheet has finished sliding in, for example to focus a field. */
+  onOpened?: () => void;
   children: ReactNode;
 }
 
@@ -66,6 +72,9 @@ export function BottomSheet({
   fill = false,
   dismissable = true,
   scrollRef,
+  dismissKeyboardOnScroll = false,
+  onOpened,
+  headerAction,
   children,
 }: BottomSheetProps) {
   const { theme, shadows } = useTheme();
@@ -74,6 +83,9 @@ export function BottomSheet({
   const [mounted, setMounted] = useState(open);
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [progress] = useState(() => new Animated.Value(0));
+  // Kept in a ref so a new callback each render does not restart the opening animation.
+  const onOpenedRef = useRef(onOpened);
+  useEffect(() => { onOpenedRef.current = onOpened; });
 
   const [iosKeyboard, setIosKeyboard] = useState(0);
 
@@ -106,7 +118,9 @@ export function BottomSheet({
 
   useEffect(() => {
     if (open) {
-      Animated.timing(progress, { toValue: 1, duration: DURATION, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      Animated.timing(progress, { toValue: 1, duration: DURATION, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
+        if (finished) onOpenedRef.current?.();
+      });
       return;
     }
     Animated.timing(progress, { toValue: 0, duration: DURATION - 40, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
@@ -167,7 +181,10 @@ export function BottomSheet({
                     <AppText variant="sheetTitle" style={{ color: headerInk }} accessibilityRole="header">{title}</AppText>
                     {description ? <AppText variant="caption" style={[styles.description, { color: headerMuted }]}>{description}</AppText> : null}
                   </View>
-                  <IconButton icon={X} accessibilityLabel="Close" onPress={requestClose} tone={tone === 'forest' ? 'rail' : 'quiet'} style={styles.close} />
+                  <View style={styles.headerButtons}>
+                    {headerAction}
+                    <IconButton icon={X} accessibilityLabel="Close" onPress={requestClose} tone={tone === 'forest' ? 'rail' : 'quiet'} style={styles.close} />
+                  </View>
                 </View>
               ) : null}
             </View>
@@ -176,6 +193,7 @@ export function BottomSheet({
                 ref={scrollRef}
                 style={fill ? styles.fillBody : undefined}
                 keyboardShouldPersistTaps="handled"
+                keyboardDismissMode={dismissKeyboardOnScroll ? 'on-drag' : 'none'}
                 contentContainerStyle={[styles.body, { paddingBottom: footer ? spacing.lg : bottomPad }, bodyStyle]}
                 bounces={false}
                 overScrollMode="never"
@@ -205,6 +223,9 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
     borderTopLeftRadius: radii.drawer,
     borderTopRightRadius: radii.drawer,
     borderWidth: StyleSheet.hairlineWidth,
@@ -241,6 +262,10 @@ const styles = StyleSheet.create({
   },
   description: {
     marginTop: 4,
+  },
+  headerButtons: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
   },
   close: {
     marginTop: -4,
